@@ -379,3 +379,9 @@ fn no_panics_on_mangled_pages() {
         }
     }
 }
+
+#[test]
+fn xpath_cut_short_says_unexpected_end() {
+    let err = crate::XPathQuery::compile("//a[").err().expect("an error");
+    assert!(err.to_string().contains("unexpected end of the expression"), "{err}");
+}

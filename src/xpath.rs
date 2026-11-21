@@ -2139,6 +2139,9 @@ impl Compiler {
             steps = self.parse_relative_steps(steps, true)?;
         } else {
             if !can_start_step(self.peek(0)) {
+                if self.peek(0).kind == T::End {
+                    return Err(self.error("unexpected end of the expression"));
+                }
                 return Err(self.error(&format!("unexpected {}", self.describe(self.peek(0)))));
             }
             steps = self.parse_relative_steps(steps, false)?;
