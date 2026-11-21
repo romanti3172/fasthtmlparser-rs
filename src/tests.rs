@@ -385,3 +385,36 @@ fn xpath_cut_short_says_unexpected_end() {
     let err = crate::XPathQuery::compile("//a[").err().expect("an error");
     assert!(err.to_string().contains("unexpected end of the expression"), "{err}");
 }
+
+/// text() is the visible text in one line, as jsoup's text() (the cases of TextOneLineTests in the .NET version).
+#[test]
+fn text_is_one_line() {
+    let cases = [
+        ("line1<br>line2", "line1 line2"),
+        ("line1<br><br><br>line2", "line1 line2"),
+        ("line1 <br> line2", "line1 line2"),
+        ("line1<BR/>line2", "line1 line2"),
+        ("<p>a</p><p>b</p>", "a b"),
+        ("<ul><li>a</li><li>b</li></ul>", "a b"),
+        ("<table><tr><td>Price</td><td>100</td></tr></table>", "Price 100"),
+        ("<h1>Title</h1>text", "Title text"),
+        ("a<span>b</span>c", "abc"),
+        ("a<my-widget>b</my-widget>", "ab"),
+        ("a\nb", "a b"),
+        ("a\r\n\t  b", "a b"),
+        ("a<!-- c -->b", "ab"),
+        ("<p>a</p><script>x()</script><p>b</p>", "a b"),
+        ("a &amp; b", "a & b"),
+        ("x<pre>a\n  b</pre>y", "x a\n  b y"),
+    ];
+    for (html, text) in cases {
+        let doc = crate::Document::parse(format!("<div>{html}</div>"));
+        let div = doc.find(crate::by(crate::Tag::DIV)).unwrap();
+        assert_eq!(div.text(), text, "{html}");
+        assert!(div.is_text(text), "is_text {html}");
+    }
+    let doc = crate::Document::parse("<span>a\n   b</span><pre>c\n  d</pre><textarea>e\n  f</textarea>");
+    assert_eq!(doc.find(crate::by(crate::Tag::SPAN)).unwrap().text(), "a b");
+    assert_eq!(doc.find(crate::by(crate::Tag::PRE)).unwrap().text(), "c\n  d");
+    assert_eq!(doc.find(crate::by(crate::Tag::TEXTAREA)).unwrap().text(), "e\n  f");
+}

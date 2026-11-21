@@ -16,11 +16,20 @@ pub struct Document {
     pub(crate) nodes: Vec<NodeData>,
     pub(crate) custom_names: Vec<Box<str>>,
     pub(crate) css: OnceLock<CssTree>, // sibling links and positions, built by the first selector that needs them
+    pub(crate) has_pre: OnceLock<bool>, // whether the page has a <pre>, <listing> or <plaintext> (see has_pre)
     pub(crate) url: String,
     pub(crate) base: Option<Url>, // url parsed once, for resolving relative links; None when there is none
 }
 
 impl Document {
+    /// Whether the page has a `<pre>`, `<listing>` or `<plaintext>`, looked up once: most pages have none, and then
+    /// `text()` does not look for one around each tag.
+    pub(crate) fn has_pre(&self) -> bool {
+        *self.has_pre.get_or_init(|| {
+            self.nodes.iter().any(|n| n.key == Tag::PRE.0 as i16 || n.key == Tag::LISTING.0 as i16 || n.key == Tag::PLAINTEXT.0 as i16)
+        })
+    }
+
     /// Parses an HTML or XML page. The document owns the source; pass a `String` to avoid copying it.
     pub fn parse(source: impl Into<String>) -> Document {
         let source = source.into();
@@ -30,6 +39,7 @@ impl Document {
             nodes,
             custom_names,
             css: OnceLock::new(),
+            has_pre: OnceLock::new(),
             url: String::new(),
             base: None,
         }
@@ -210,19 +220,45 @@ impl<'a> Node<'a> {
         self.doc.source[d.start as usize..d.end as usize + 1].trim()
     }
 
-    /// The visible text with entities decoded. With child tags: tags, comments and the content of script, style,
-    /// noscript, template, noframes, noembed removed, whitespace collapsed; without: the inner text as is (trimmed).
+    /// The visible text in one line with entities decoded, as jsoup's `text()`: tags, comments and the content of
+    /// script, style, noscript, template, noframes, noembed removed; `<br>`, block elements and table cells separate
+    /// words ("a<br>b": "a b"), inline tags do not ("a<b>b</b>": "ab"); whitespace, line breaks included, collapsed to
+    /// one space and trimmed. Inside `<pre>` whitespace is kept; script, style, textarea, title, ... are their content
+    /// as written.
     pub fn text(&self) -> Cow<'a, str> {
         let body = self.body();
         let key = self.data().key;
-        // No child tags and no '<' at all: the body is the text, except in script, style, textarea, title, ...
-        if !self.has_children()
-            && (index_byte(body.as_bytes(), b'<').is_none()
-                || key >= 0 && raw_text_end(key as usize).is_some())
-        {
+        let leaf = !self.has_children();
+        // script, style, textarea, title, ... without child tags: their content is text as written
+        if leaf && key >= 0 && raw_text_end(key as usize).is_some() {
             return decode(body, false);
         }
-        clear_tags(body)
+        // no child tags, no '<' and no whitespace to collapse: the body is the text
+        let plain = leaf && index_byte(body.as_bytes(), b'<').is_none();
+        if plain && !crate::text::needs_collapse(body) {
+            return decode(body, false);
+        }
+        // <pre> and what is in it keep their whitespace (looked up only when there is whitespace to keep)
+        let in_pre = self.in_pre();
+        if plain && in_pre {
+            return decode(body, false);
+        }
+        crate::text::clear_tags_in(body, in_pre)
+    }
+
+    /// Whether the tag is `<pre>`, `<listing>` or `<plaintext>`, or inside one.
+    pub(crate) fn in_pre(&self) -> bool {
+        if !self.doc.has_pre() {
+            return false;
+        }
+        let mut t = Some(*self);
+        while let Some(n) = t {
+            if matches!(n.data().key, k if k == Tag::PRE.0 as i16 || k == Tag::LISTING.0 as i16 || k == Tag::PLAINTEXT.0 as i16) {
+                return true;
+            }
+            t = n.parent();
+        }
+        false
     }
 
     /// Whether another tag starts inside this one.
