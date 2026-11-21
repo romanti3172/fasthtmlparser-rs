@@ -49,7 +49,10 @@ enum LineBreak {
 /// Whether the tag separates words in the one-line text of `text()`, as in jsoup's `text()`: `<br>`, block elements,
 /// p/h1-h6 and table cells. The same tags as the line breaks of `text_line_breaks()`.
 pub(crate) fn separates_words_tag(t: Tag) -> bool {
-    matches!(LINE_BREAK_KINDS[t.index()], LineBreak::Line | LineBreak::Paragraph | LineBreak::Space)
+    matches!(
+        LINE_BREAK_KINDS[t.index()],
+        LineBreak::Line | LineBreak::Paragraph | LineBreak::Space
+    )
 }
 
 static LINE_BREAK_KINDS: LazyLock<[LineBreak; TAG_COUNT]> = LazyLock::new(|| {

@@ -26,7 +26,11 @@ impl Document {
     /// `text()` does not look for one around each tag.
     pub(crate) fn has_pre(&self) -> bool {
         *self.has_pre.get_or_init(|| {
-            self.nodes.iter().any(|n| n.key == Tag::PRE.0 as i16 || n.key == Tag::LISTING.0 as i16 || n.key == Tag::PLAINTEXT.0 as i16)
+            self.nodes.iter().any(|n| {
+                n.key == Tag::PRE.0 as i16
+                    || n.key == Tag::LISTING.0 as i16
+                    || n.key == Tag::PLAINTEXT.0 as i16
+            })
         })
     }
 
@@ -253,7 +257,8 @@ impl<'a> Node<'a> {
         }
         let mut t = Some(*self);
         while let Some(n) = t {
-            if matches!(n.data().key, k if k == Tag::PRE.0 as i16 || k == Tag::LISTING.0 as i16 || k == Tag::PLAINTEXT.0 as i16) {
+            if matches!(n.data().key, k if k == Tag::PRE.0 as i16 || k == Tag::LISTING.0 as i16 || k == Tag::PLAINTEXT.0 as i16)
+            {
                 return true;
             }
             t = n.parent();

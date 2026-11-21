@@ -82,7 +82,10 @@ pub(crate) fn separates_words(s: &[u8], i: usize) -> bool {
         end += 1;
     }
     end > start
-        && std::str::from_utf8(&s[start..end]).ok().and_then(lookup_tag).is_some_and(separates_words_tag)
+        && std::str::from_utf8(&s[start..end])
+            .ok()
+            .and_then(lookup_tag)
+            .is_some_and(separates_words_tag)
 }
 
 /// +1 for an opening `<pre>`, `<listing>` or `<plaintext>` at s[i], -1 for a closing one, 0 otherwise: their text
@@ -101,7 +104,10 @@ fn pre_tag(s: &[u8], i: usize) -> i32 {
         end += 1;
     }
     let name = &s[start..end];
-    if name.eq_ignore_ascii_case(b"pre") || name.eq_ignore_ascii_case(b"listing") || name.eq_ignore_ascii_case(b"plaintext") {
+    if name.eq_ignore_ascii_case(b"pre")
+        || name.eq_ignore_ascii_case(b"listing")
+        || name.eq_ignore_ascii_case(b"plaintext")
+    {
         sign
     } else {
         0
@@ -239,7 +245,8 @@ impl Node<'_> {
         // <pre> keeps its whitespace in text(), raw text is as written: compare with text() itself (rare, the slow way)
         let key = self.data().key;
         if key >= 0 && crate::parse::raw_text_end(key as usize).is_some()
-            || self.doc.has_pre() && (crate::chars::index_fold(value.as_bytes(), b"<pre").is_some() || self.in_pre())
+            || self.doc.has_pre()
+                && (crate::chars::index_fold(value.as_bytes(), b"<pre").is_some() || self.in_pre())
         {
             return self.text() == expected;
         }
