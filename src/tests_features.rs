@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 
 use serde_json::{json, Value};
 
-use crate::Document;
+use crate::{html_to_markdown, Document, MarkdownOptions};
 
 /// The page URL the .NET dump uses (tools/conformance/Features.cs).
 const PAGE_URL: &str = "https://Example.com:443/catalog/page-1.html?sort=asc#top";
@@ -136,6 +136,80 @@ fn attributes_and_forms_as_dotnet() {
     println!(
         "{pages} pages: {attributes} tags with attributes, {forms} forms, {form_of} tags with a form"
     );
+    assert!(
+        failed.is_empty(),
+        "{} of {pages} pages differ:\n{}",
+        failed.len(),
+        failed.join("\n\n")
+    );
+}
+
+/// What Features.cs writes for Markdown, in the same shape.
+fn dump_markdown(doc: &Document, source: &str) -> Value {
+    let no_links = MarkdownOptions {
+        links: false,
+        images: false,
+    };
+    // the parts a port is asked for besides the whole page: the first few blocks of each kind
+    let scopes: Vec<Value> = doc
+        .css("article, main, table, ul, ol, blockquote, pre, dl, form, p")
+        .into_iter()
+        .take(6)
+        .map(|t| json!([t.index(), t.markdown(), t.markdown_with(no_links)]))
+        .collect();
+    json!({
+        "page": doc.markdown(),
+        "pageNoLinksNoImages": doc.markdown_with(no_links),
+        "pageLinksOnly": doc.markdown_with(MarkdownOptions { links: true, images: false }),
+        "text": html_to_markdown(source), // no page URL: links stay as written
+        "scopes": scopes,
+    })
+}
+
+#[test]
+fn markdown_as_dotnet() {
+    let (mut pages, mut scopes) = (0, 0);
+    let mut failed = Vec::new();
+    for (input, expected) in SETS {
+        for file in json_files(&root().join(expected)) {
+            let name = file.file_stem().unwrap().to_string_lossy().into_owned();
+            let source = String::from_utf8(
+                fs::read(root().join(input).join(format!("{name}.html"))).unwrap(),
+            )
+            .unwrap();
+            let want: Value = serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
+            let mut want = want["markdown"].clone();
+            // HtmlText.ToMarkdown gives null for an empty page, html_to_markdown ""
+            if want["text"].is_null() {
+                want["text"] = json!("");
+            }
+            let doc = Document::parse_with_url(source.clone(), PAGE_URL);
+            let got = dump_markdown(&doc, &source);
+            pages += 1;
+            scopes += want["scopes"].as_array().map_or(0, |l| l.len());
+
+            let mut problems = Vec::new();
+            for field in [
+                "page",
+                "pageNoLinksNoImages",
+                "pageLinksOnly",
+                "text",
+                "scopes",
+            ] {
+                if got[field] != want[field] {
+                    problems.push(format!(
+                        "{field}:\n  rust: {}\n  .net: {}",
+                        clip(&got[field]),
+                        clip(&want[field])
+                    ));
+                }
+            }
+            if !problems.is_empty() {
+                failed.push(format!("{}:\n{}", file.display(), problems.join("\n")));
+            }
+        }
+    }
+    println!("{pages} pages, {scopes} scopes: Markdown as .NET");
     assert!(
         failed.is_empty(),
         "{} of {pages} pages differ:\n{}",

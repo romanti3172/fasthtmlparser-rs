@@ -31,3 +31,20 @@ Windows 10, AMD Ryzen 7 3800X, rustc 1.100.0, `cargo run --release` in bench/ (2
 | scrape 10 quotes | fasthtmlparser find | 30.1 µs |  |
 | scrape 10 quotes | fasthtmlparser CSS | 30.8 µs |  |
 | scrape 10 quotes | scraper CSS | 405.0 µs |  |
+
+`cargo run --release -- --markdown` (2026-12-18, rustc 1.100.0): parse + convert; allocated = all memory asked for during one call, peak = the most held at once.
+
+| HTML → Markdown | library | time | throughput | allocated | peak |
+|---|---|---:|---:|---:|---:|
+| quotes 11 KB | fasthtmlparser (parse + markdown) | 59.9 µs | 190 MB/s | 22 KB | 22 KB |
+| quotes 11 KB | htmd | 469.5 µs | 24 MB/s | 162 KB | 112 KB |
+| quotes 11 KB | html2md | 696.0 µs | 16 MB/s | 182 KB | 112 KB |
+| laptops 38 KB | fasthtmlparser (parse + markdown) | 131.1 µs | 295 MB/s | 71 KB | 71 KB |
+| laptops 38 KB | htmd | 1379.4 µs | 28 MB/s | 497 KB | 380 KB |
+| laptops 38 KB | html2md | 1848.8 µs | 21 MB/s | 504 KB | 303 KB |
+| books 51 KB | fasthtmlparser (parse + markdown) | 191.1 µs | 280 MB/s | 97 KB | 96 KB |
+| books 51 KB | htmd | 1765.1 µs | 30 MB/s | 639 KB | 420 KB |
+| books 51 KB | html2md | 2639.4 µs | 20 MB/s | 651 KB | 400 KB |
+| books x10 510 KB | fasthtmlparser (parse + markdown) | 1862.4 µs | 287 MB/s | 961 KB | 958 KB |
+| books x10 510 KB | htmd | 19451.2 µs | 28 MB/s | 5669 KB | 3605 KB |
+| books x10 510 KB | html2md | 27671.0 µs | 19 MB/s | 6354 KB | 3934 KB |

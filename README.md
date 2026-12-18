@@ -12,7 +12,8 @@ becomes a flat list of tags that hold only positions in the source. Text, attrib
 ask for them, and a value that needs no decoding is a slice of the page.
 
 The whole API is ported: the parser, attributes, HTML5 entities, visible text and text with line breaks,
-`find` / `find_all`, navigation, links, XPath 1.0, CSS selectors and the one-call shortcuts. The parser is also
+`find` / `find_all`, navigation, links, XPath 1.0, CSS selectors and the one-call shortcuts, attributes and forms, and
+HTML to Markdown. The parser is also
 available in [other languages](#other-languages).
 
 ```toml
@@ -146,6 +147,55 @@ as CR LF; controls outside the form with `form="id"` belong to it; submit and im
 submitter (`name.x=0`, `name.y=0` for an image), file inputs never. `method()` is `get` (the default), `post` or
 `dialog`; `enctype()` `application/x-www-form-urlencoded` (the default), `multipart/form-data` or `text/plain`.
 
+## Markdown
+
+`markdown()` gives a page, or any part of it, as Markdown (CommonMark with the GitHub tables, strikethrough and task
+lists): for a language model, a search index, a note to keep. The output is the same, byte for byte, as `Markdown()`
+of the .NET version.
+
+```rust
+use fasthtmlparser::{by, html_to_markdown, Document, MarkdownOptions, Tag};
+
+let doc = Document::parse_with_url(
+    r#"<article><h2>Specs</h2><p>See <a href="/manual">the <b>manual</b></a>.</p>
+       <table class="specs"><tr><th>Name</th><th>Value</th></tr><tr><td>Weight</td><td>1.2 kg</td></tr></table>
+       <ul><li>light</li><li>fast</li></ul></article>"#,
+    "https://example.com/blog/post",
+);
+
+let page = doc.markdown(); // the whole page
+assert!(page.starts_with("## Specs\n\nSee [the **manual**](https://example.com/manual)."));
+
+let table = doc.css_first("table.specs").unwrap().markdown(); // one part of it
+assert_eq!(table, "| Name | Value |\n| --- | --- |\n| Weight | 1.2 kg |");
+
+// only the text and its structure: less to read for a language model
+let text = doc.find(by(Tag::ARTICLE)).unwrap().markdown_with(MarkdownOptions { links: false, images: false });
+assert_eq!(text, "## Specs\n\nSee the **manual**.\n\n| Name | Value |\n| --- | --- |\n| Weight | 1.2 kg |\n\n- light\n- fast");
+
+assert_eq!(html_to_markdown("<h2>Title</h2><p>Some <b>bold</b> text</p>"), "## Title\n\nSome **bold** text");
+```
+
+- Headings, paragraphs, line breaks, emphasis, strikethrough, quotes, rules, nested lists (numbered from their `start`,
+  task lists with checkboxes), definition lists, code spans, code blocks with their language (`class="language-…"`),
+  links and images with their titles.
+- A table of data becomes a GitHub table: `colspan` and `rowspan` keep the columns in place, and a table without
+  a heading row gets an empty one. A table that only lays out a page (a table inside it, a single column,
+  `role="presentation"`) is written as the blocks in its cells.
+- Only what a browser shows: `head`, `script`, `style`, `noscript`, `template`, comments, `svg` and form controls
+  are left out.
+- Links and images are absolute when the document has a page URL, the same addresses as `href()` gives. An image
+  that a script loads on scroll is taken from `data-src`; a link without an address or with a script is written as
+  its text. `html_to_markdown` has no page URL: links stay as written.
+- Text gets a backslash only where Markdown would read it as its own: `snake_case`, `2 * 3`, `[1]` and `AT&T` stay as
+  they are; `*text*`, or a line that starts with `#`, `-` or `1.`, is escaped.
+- The Markdown renders as the page reads. Emphasis that Markdown would not take for emphasis (`**Note:**text`,
+  `文**「字」**文`) gets an empty comment next to it, two lists in a row get different markers, a link around
+  several blocks becomes a link in each of them.
+- One pass over the parsed tags, no object per tag, linear time on any markup (`src/tests_markdown.rs` converts
+  26 kinds of hostile markup of up to a few MB, such as 100,000 nested quotes or a `colspan=1000` cell over 100,000
+  rows). Lines end with LF; the result has no line break at its start or end.
+
 ## Same results as the .NET version
 
 The conformance tests (`src/tests.rs`) compare the Rust port with z3l.FastHtmlParser 1.4.1 (.NET) on the 121 pages of
@@ -167,6 +217,10 @@ with a lone CR.
   controls, the fields without a submitter and with each control as the submitter) and `form()` of every tag on 613
   pages: the 121 above and 492 made from the .NET feature tests (`testdata/features`, data from z3l.FastHtmlParser
   1.9). Over 13,000 tags with attributes, 204 forms and 873 tags with a form must be identical.
+- `markdown_as_dotnet` (`src/tests_features.rs`): on the same 613 pages, `markdown()` of the page with the default
+  options, without links and images and without images, `html_to_markdown()` of the source, and both `markdown()`
+  of up to six blocks of each page (647 in all) must be identical, byte for byte. The Markdown of the 14 test pages
+  is also compared with the `.md` files the .NET tests save next to them (`testdata/*/*.md`).
 
 All pass, with one documented exception: on the page nested 600 levels deep, where the .NET result depends on the
 order of an unstable sort.
@@ -204,6 +258,17 @@ Scrape a page: parse and extract the records. Books: 20 × title, price, rating;
 | quotes, `find` | 26 μs | |
 | quotes, CSS | 29 μs | scraper 399 μs |
 
+HTML to Markdown: parse the page and convert it, against [htmd](https://crates.io/crates/htmd) 0.8 and
+[html2md](https://crates.io/crates/html2md) 0.2 (both on html5ever). Allocated: all the memory a conversion asks
+for, the parsed document and the result included (`cargo run --release -- --markdown`).
+
+| Page | fasthtmlparser | htmd | html2md |
+|---|---:|---:|---:|
+| quotes, 11 KB | **60 μs**, 22 KB | 470 μs (8x), 162 KB | 696 μs (12x), 182 KB |
+| laptops, 38 KB | **131 μs**, 71 KB | 1,379 μs (11x), 497 KB | 1,849 μs (14x), 504 KB |
+| books, 51 KB | **191 μs**, 97 KB | 1,765 μs (9x), 639 KB | 2,639 μs (14x), 651 KB |
+| books x10, 510 KB | **1,862 μs**, 961 KB | 19,451 μs (10x), 5,669 KB | 27,671 μs (15x), 6,354 KB |
+
 ## Layout
 
 - `src/parse.rs`: the scanner and the HTML5 optional-end-tag rules (port of `ParsingCore.cs`)
@@ -211,14 +276,16 @@ Scrape a page: parse and extract the records. Books: 20 × title, price, rating;
   text, text with line breaks
 - `src/document.rs`: `Document`, `Node`, `Query`, search and navigation; `src/links.rs`: href / src, mailto:, tel:
 - `src/forms.rs`: forms and the fields they submit (port of `HtmlForm.cs`)
+- `src/markdown.rs`: HTML to Markdown (port of `Core/Markdown/MarkdownConverter*.cs`); `src/markdown_chars.rs`: the
+  Unicode categories it asks about as .NET sees them, generated by `python tools/gen_markdown_chars.py`
 - `src/css.rs`: CSS selectors; `src/xpath.rs`: XPath 1.0
 - `src/shortcuts.rs`: the one-call shortcuts
 - `src/names.rs`, `src/attr_names.rs`, `src/entities.rs`: generated by `python tools/gen.py ../fasthtmlparser` from
   the tables of the Go port (themselves generated from the C# sources)
 - `bench/`: benchmarks in their own workspace, so the library has one dependency
 - `tools/conformance/`: builds the conformance data from the .NET version (a copy of the canonical tool in
-  z3l.FastHtmlParser; `testdata/features` also holds the .NET data of the features still to come: Markdown,
-  Sanitize, JSON-LD and Article)
+  z3l.FastHtmlParser; `testdata/features` also holds the .NET data of the features still to come: Sanitize,
+  JSON-LD and Article)
 
 ## Other languages
 
