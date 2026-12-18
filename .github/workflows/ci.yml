@@ -21,6 +21,16 @@ jobs:
       - uses: dtolnay/rust-toolchain@master
         with:
           toolchain: ${{ matrix.rust }}
+      # The test pages of Mozilla Readability (not in this repository): Article() is checked against them, at the
+      # commit whose 130 pages the .NET data in testdata/features/expected-articles was made from.
+      - name: Mozilla Readability test pages
+        shell: bash
+        run: |
+          git init -q "$RUNNER_TEMP/readability"
+          cd "$RUNNER_TEMP/readability"
+          git fetch -q --depth 1 https://github.com/mozilla/readability.git ab4027a8b37669745016869a37a504727992b2ba
+          git checkout -q FETCH_HEAD
+          echo "FHP_READABILITY_PAGES=$RUNNER_TEMP/readability/test/test-pages" >> "$GITHUB_ENV"
       - name: Test
         run: cargo test
 

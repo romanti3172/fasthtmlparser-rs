@@ -1264,7 +1264,7 @@ fn decode_value(raw: &str) -> Cow<'_, str> {
 
 /// The attributes of an opening tag, read as the .NET AttributeScanner reads them: names and unquoted values end at
 /// any Unicode whitespace.
-struct Scanner<'s> {
+pub(crate) struct Scanner<'s> {
     src: &'s str,
     end: usize, // the '>' of the opening tag
     pos: usize,
@@ -1287,7 +1287,7 @@ fn space_len(s: &str, i: usize) -> usize {
 }
 
 impl<'s> Scanner<'s> {
-    fn new(src: &'s str, tag_start: usize, open_end: usize) -> Self {
+    pub(crate) fn new(src: &'s str, tag_start: usize, open_end: usize) -> Self {
         let end = open_end.min(src.len());
         let b = src.as_bytes();
         let mut i = tag_start + 1; // skip '<' and the name
@@ -1309,7 +1309,7 @@ impl<'s> Scanner<'s> {
     }
 
     /// The next attribute: its name and raw value (None without '=').
-    fn next(&mut self) -> Option<(&'s str, Option<&'s str>)> {
+    pub(crate) fn next(&mut self) -> Option<(&'s str, Option<&'s str>)> {
         let b = self.src.as_bytes();
         loop {
             loop {

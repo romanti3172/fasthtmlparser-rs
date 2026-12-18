@@ -48,6 +48,8 @@ mod markdown;
 mod markdown_chars;
 mod names;
 mod parse;
+mod readability;
+mod readability_chars;
 mod sanitize;
 mod shortcuts;
 mod text;
@@ -65,6 +67,8 @@ mod tests_jsonld;
 #[cfg(test)]
 mod tests_markdown;
 #[cfg(test)]
+mod tests_readability;
+#[cfg(test)]
 mod tests_sanitize;
 
 pub use attributes::Attribute;
@@ -76,6 +80,7 @@ pub use forms::{form_urlencoded, Form};
 pub use json::JsonValue;
 pub use jsonld::{StructuredData, StructuredDataError, StructuredDataSource, StructuredItem};
 pub use markdown::{html_to_markdown, html_to_markdown_with, MarkdownOptions};
+pub use readability::{html_to_article, is_probably_readable, Article};
 pub use sanitize::{sanitize_html, sanitize_html_with, SanitizeOptions};
 pub use shortcuts::{first_level, first_level_by_name, first_level_by_name_class};
 pub use textlines::{html_to_text, html_to_text_line_breaks};
