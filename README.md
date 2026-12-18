@@ -343,7 +343,18 @@ if doc.is_probably_readable_with(50, 5.0) {
   linear time on hostile markup (11 kinds tested). `is_probably_readable()` is Readability's `isProbablyReaderable`.
 - `html_to_article(html, page_url)` and `is_probably_readable(html)` take a string of HTML.
 
-BENCH_TABLE
+| Article of a page: HTML → metadata, clean HTML, text | fasthtmlparser | dom_smoothie | readability |
+|---|---:|---:|---:|
+| ars-1, 54 KB | **518 μs**, 217 KB | 2,177 μs (4x), 566 KB | 2,965 μs (6x), 529 KB |
+| medium-1, 116 KB | **1,277 μs**, 415 KB | 4,821 μs (4x), 863 KB | 6,035 μs (5x), 887 KB |
+| wikipedia, 238 KB | **5,420 μs**, 1,792 KB | 14,052 μs (2.6x), 3,114 KB | 33,514 μs (6x), 3,683 KB |
+| nytimes-1, 301 KB | **2,197 μs**, 949 KB | 10,465 μs (4.8x), 2,594 KB | 15,066 μs (6.9x), 2,618 KB |
+| all 130 test pages, 25 MB | **162 ms**, 72 MB | 669 ms (4.1x), 170 MB | 1,169 ms (7.2x), 169 MB |
+
+`cd bench && cargo run --release -- --readability` with `FHP_READABILITY_PAGES` set (Rust 1.100, Ryzen 7 3800X,
+Windows; time and memory allocated per call, parsing included). [dom_smoothie](https://crates.io/crates/dom_smoothie)
+0.20 is a port of Readability.js on dom_query (html5ever); [readability](https://crates.io/crates/readability) 0.3
+is a port of arc90's readability on html5ever. `is_probably_readable()` goes over all 130 pages in 38 ms.
 
 ## Same results as the .NET version
 
