@@ -2,7 +2,8 @@
   <!--
     Dumps what z3l.FastHtmlParser (.NET) makes of each page in testdata/conformance/input:
       dotnet run -c Release ../../testdata/conformance/input ../../testdata/conformance/expected ../../testdata/conformance/queries.json
-    Against a local checkout instead of the package (a version not released yet):
+    In the z3l.FastHtmlParser repository this tool builds against src/ (the canonical copy is tools/conformance there);
+    a port that copies it builds against the package, or against a checkout:
       dotnet run -c Release -p:FastHtmlParserProject=<path to src/z3l.FastHtmlParser/z3l.FastHtmlParser.csproj> ...
   -->
   <PropertyGroup>
@@ -11,8 +12,11 @@
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
   </PropertyGroup>
+  <PropertyGroup Condition="'$(FastHtmlParserProject)' == '' and Exists('$(MSBuildThisFileDirectory)../../src/z3l.FastHtmlParser/z3l.FastHtmlParser.csproj')">
+    <FastHtmlParserProject>$(MSBuildThisFileDirectory)../../src/z3l.FastHtmlParser/z3l.FastHtmlParser.csproj</FastHtmlParserProject>
+  </PropertyGroup>
   <ItemGroup Condition="'$(FastHtmlParserProject)' == ''">
-    <PackageReference Include="z3l.FastHtmlParser" Version="1.4.1" />
+    <PackageReference Include="z3l.FastHtmlParser" Version="1.9.2" />
   </ItemGroup>
   <ItemGroup Condition="'$(FastHtmlParserProject)' != ''">
     <ProjectReference Include="$(FastHtmlParserProject)" />

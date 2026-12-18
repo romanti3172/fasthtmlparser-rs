@@ -535,7 +535,7 @@ fn equal(a: &str, b: &str, fold: bool) -> bool {
 }
 
 /// Whether the element has the attribute, with or without a value.
-fn has_attribute(n: Node<'_>, name: &str) -> bool {
+pub(crate) fn has_attribute(n: Node<'_>, name: &str) -> bool {
     if !n.attr_raw(name).is_empty() {
         return true;
     }
