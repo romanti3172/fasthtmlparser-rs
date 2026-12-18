@@ -6,7 +6,8 @@
 //!     cd bench && cargo run --release
 //!
 //! With `--check` it only checks the records; with `--markdown`, `--sanitize` or `--jsonld` it runs only that
-//! benchmark.
+//! benchmark. `--readability` compares `Document::article()` with dom_smoothie and readability on the test pages of
+//! Mozilla Readability: clone github.com/mozilla/readability and set FHP_READABILITY_PAGES to its test/test-pages.
 
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::hint::black_box;
@@ -551,6 +552,95 @@ fn jsonld_bench(pages: &[(&str, &str)]) {
     println!();
 }
 
+// ----- Article (Readability) -----
+
+const ARTICLE_URL: &str = "http://fakehost/test/page.html";
+
+fn article_fast(page: &str) -> usize {
+    Document::parse_with_url(page, ARTICLE_URL)
+        .article()
+        .map_or(0, |a| a.text_content().len())
+}
+
+fn article_dom_smoothie(page: &str) -> usize {
+    dom_smoothie::Readability::new(page, Some(ARTICLE_URL), None)
+        .and_then(|mut r| r.parse())
+        .map_or(0, |a| a.text_content.len())
+}
+
+fn article_readability(page: &str, url: &url::Url) -> usize {
+    readability::extractor::extract(&mut page.as_bytes(), url).map_or(0, |a| a.text.len())
+}
+
+fn readability_bench() {
+    let Some(dir) = std::env::var_os("FHP_READABILITY_PAGES") else {
+        eprintln!("set FHP_READABILITY_PAGES to the test/test-pages folder of github.com/mozilla/readability");
+        return;
+    };
+    let mut names: Vec<_> = std::fs::read_dir(&dir)
+        .unwrap()
+        .map(|e| e.unwrap().path())
+        .filter(|p| p.join("source.html").exists())
+        .collect();
+    names.sort();
+    let pages: Vec<(String, String)> = names
+        .iter()
+        .map(|p| {
+            let name = p.file_name().unwrap().to_string_lossy().into_owned();
+            (name, std::fs::read_to_string(p.join("source.html")).unwrap())
+        })
+        .collect();
+    let url = url::Url::parse(ARTICLE_URL).unwrap();
+    let total: usize = pages.iter().map(|(_, p)| p.len()).sum();
+
+    // every library finds an article on the pages measured one by one
+    let single = ["ars-1", "medium-1", "wikipedia", "nytimes-1"];
+    for name in single {
+        let page = &pages.iter().find(|(n, _)| n == name).unwrap().1;
+        assert!(article_fast(page) > 500, "{name}");
+        assert!(article_dom_smoothie(page) > 500, "{name}");
+        assert!(article_readability(page, &url) > 500, "{name}");
+    }
+
+    println!("| Article (parse + extract) | library | time | throughput | allocated | peak |\n|---|---|---:|---:|---:|---:|");
+    for name in single {
+        let page = &pages.iter().find(|(n, _)| n == name).unwrap().1;
+        let task = format!("{name} {} KB", page.len() / 1024);
+        let n = page.len();
+        markdown_row(&task, "fasthtmlparser", n, &mut || {
+            black_box(article_fast(black_box(page)));
+        });
+        markdown_row(&task, "dom_smoothie", n, &mut || {
+            black_box(article_dom_smoothie(black_box(page)));
+        });
+        markdown_row(&task, "readability", n, &mut || {
+            black_box(article_readability(black_box(page), &url));
+        });
+    }
+    let task = format!("all {} pages, {} KB", pages.len(), total / 1024);
+    markdown_row(&task, "fasthtmlparser", total, &mut || {
+        for (_, p) in &pages {
+            black_box(article_fast(black_box(p)));
+        }
+    });
+    markdown_row(&task, "dom_smoothie", total, &mut || {
+        for (_, p) in &pages {
+            black_box(article_dom_smoothie(black_box(p)));
+        }
+    });
+    markdown_row(&task, "readability", total, &mut || {
+        for (_, p) in &pages {
+            black_box(article_readability(black_box(p), &url));
+        }
+    });
+    markdown_row(&task, "fasthtmlparser is_probably_readable", total, &mut || {
+        for (_, p) in &pages {
+            black_box(Document::parse(black_box(p.as_str())).is_probably_readable());
+        }
+    });
+    println!();
+}
+
 // ----- timing -----
 
 /// The median time per call of five batches.
@@ -638,6 +728,10 @@ fn main() {
     }
     if std::env::args().any(|a| a == "--check") {
         return; // CI: the records only
+    }
+    if std::env::args().any(|a| a == "--readability") {
+        readability_bench();
+        return;
     }
 
     let markdown_pages = [

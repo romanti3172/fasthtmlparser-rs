@@ -43,6 +43,15 @@ Bringing the port up to z3l.FastHtmlParser 1.9 (to be released as 1.10.0 with th
   does with the options of the .NET version, keeping numbers as written, the order of the properties and repeated
   ones. `Decimal`: .NET's `decimal` (96 bits, scale 0–28, the rounding and the trailing zeros of `decimal.TryParse`
   and `JsonElement.TryGetDecimal`), printed as .NET prints it.
+- Article extraction by the method of Mozilla's Readability: `Document::article()` gives an `Article` (`title`,
+  `byline`, `excerpt`, `site_name`, `published_time`, `image`, `language`, `content` as sanitized HTML,
+  `text_content()`, `markdown()`, `length()` in UTF-16 code units) or None; `is_probably_readable()` and
+  `is_probably_readable_with(min_content_length, min_score)` (Readability's `isProbablyReaderable`);
+  `html_to_article(html, page_url)` and `is_probably_readable(html)` for a string. The page is not changed: what
+  Readability removes is marked in the tag list, the text is counted in one pass, linear time on hostile markup.
+  Metadata from JSON-LD (the crate's reader, `{"@id"}` references not followed), Open Graph, Twitter, Dublin Core
+  and the page. Identical to .NET on the 613 feature pages and on the 130 test pages of Mozilla Readability, which
+  CI fetches at a pinned commit (`FHP_READABILITY_PAGES`).
 - Conformance with the .NET version for these features (`src/tests_features.rs`) on 613 pages. The conformance tool
   in `tools/conformance` is the new canonical copy from z3l.FastHtmlParser, and `testdata/features` holds the .NET
   data of all features (Markdown, Sanitize, JSON-LD and Article too, for the next stages). Markdown and Sanitize:

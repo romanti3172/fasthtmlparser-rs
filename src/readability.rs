@@ -20,7 +20,7 @@ use std::cmp::Ordering;
 use std::collections::{HashMap, HashSet};
 use std::sync::{LazyLock, OnceLock};
 
-use crate::chars::index_fold;
+use crate::chars::{index_fold, FxHashMap};
 use crate::decode::{decode, match_named, match_numeric};
 use crate::json::JsonValue;
 use crate::links::{is_absolute_link, resolve};
@@ -542,6 +542,7 @@ impl<'d> Extractor<'d> {
 
     fn read_attributes(&mut self) {
         let src = self.src;
+        let mut seen: FxHashMap<String, (u8, u8, i32)> = FxHashMap::default();
         for i in 0..self.count {
             let node = &self.nodes[i];
             let parent = node.parent;
@@ -635,45 +636,34 @@ impl<'d> Extractor<'d> {
             }
             self.attributes[i] = flags;
 
-            // Readability's patterns on the class and id
-            if self.class[i].is_some() || self.id[i].is_some() {
-                let m = self.match_string(i);
-                let folded = fold(&m);
-                let mut found = 0;
-                if any_of(&folded, UNLIKELY) && !any_of(&folded, MAYBE_CANDIDATE) {
-                    found |= M_UNLIKELY;
+            // Readability's patterns on the class and id, read once for each value: a page uses the same few
+            // classes again and again. A word of the patterns holds no space, so none is found across the space
+            // that joins the class and the id in Readability's match string.
+            let (mut lists, mut found, mut weight) = (0u8, 0u8, 0i32);
+            for v in [&self.class[i], &self.id[i]].into_iter().flatten() {
+                if v.is_empty() {
+                    continue;
                 }
-                if any_of(&folded, BYLINE) {
-                    found |= M_BYLINE;
-                }
-                if share(&m) {
-                    found |= M_SHARE;
-                }
-                self.matches[i] = found;
-                let mut weight = 0;
-                for v in [&self.class[i], &self.id[i]].into_iter().flatten() {
-                    if v.is_empty() {
-                        continue;
+                let info = match seen.get(v.as_str()) {
+                    Some(&info) => info,
+                    None => {
+                        let info = value_info(v);
+                        seen.insert(v.clone(), info);
+                        info
                     }
-                    let f = fold(v);
-                    if negative(&f) {
-                        weight -= 25;
-                    }
-                    if any_of(&f, POSITIVE) {
-                        weight += 25;
-                    }
-                }
-                self.weights[i] = weight;
+                };
+                lists |= info.0;
+                found |= info.1;
+                weight += info.2;
             }
-        }
-    }
-
-    fn match_string(&self, i: usize) -> String {
-        match (&self.class[i], &self.id[i]) {
-            (None, None) => String::new(),
-            (None, Some(id)) => id.clone(),
-            (Some(c), None) => c.clone(),
-            (Some(c), Some(id)) => format!("{c} {id}"),
+            if lists & (L_UNLIKELY | L_MAYBE) == L_UNLIKELY {
+                found |= M_UNLIKELY;
+            }
+            if lists & L_BYLINE != 0 {
+                found |= M_BYLINE;
+            }
+            self.matches[i] = found;
+            self.weights[i] = weight;
         }
     }
 
@@ -1752,7 +1742,7 @@ fn probably_readable(doc: &Document, min_content_length: usize, min_score: f64) 
 
         let m = format!("{} {}", tag.attr("class"), tag.attr("id"));
         let f = fold(&m);
-        if any_of(&f, UNLIKELY) && !any_of(&f, MAYBE_CANDIDATE) {
+        if lists_in(&f) & (L_UNLIKELY | L_MAYBE) == L_UNLIKELY {
             continue;
         }
 
@@ -2303,10 +2293,69 @@ fn fold(s: &str) -> std::borrow::Cow<'_, str> {
     )
 }
 
-fn any_of(folded: &str, words: &[&str]) -> bool {
-    words
-        .iter()
-        .any(|w| memchr::memmem::find(folded.as_bytes(), w.as_bytes()).is_some())
+/// The positions of a word in a short text (memmem would build a searcher for every call).
+fn find_iter<'a>(text: &'a str, word: &'a str) -> impl Iterator<Item = usize> + 'a {
+    let (t, w) = (text.as_bytes(), word.as_bytes());
+    let last = (t.len() + 1).saturating_sub(w.len());
+    (0..last).filter(move |&i| t[i] == w[0] && &t[i..i + w.len()] == w)
+}
+
+// The word lists a class or an id is matched with, as bits.
+const L_UNLIKELY: u8 = 1;
+const L_MAYBE: u8 = 2;
+const L_BYLINE: u8 = 4;
+const L_NEGATIVE: u8 = 8;
+const L_POSITIVE: u8 = 16;
+
+/// The words of all the lists by their first byte, with the lists each one is in.
+static WORDS_BY_FIRST: LazyLock<Vec<Vec<(&'static str, u8)>>> = LazyLock::new(|| {
+    let mut table: Vec<Vec<(&'static str, u8)>> = vec![Vec::new(); 256];
+    for (list, bit) in [
+        (UNLIKELY, L_UNLIKELY),
+        (MAYBE_CANDIDATE, L_MAYBE),
+        (BYLINE, L_BYLINE),
+        (NEGATIVE, L_NEGATIVE),
+        (POSITIVE, L_POSITIVE),
+    ] {
+        for &w in list {
+            let row = &mut table[w.as_bytes()[0] as usize];
+            match row.iter_mut().find(|(x, _)| *x == w) {
+                Some((_, bits)) => *bits |= bit,
+                None => row.push((w, bit)),
+            }
+        }
+    }
+    table
+});
+
+/// The lists that have a word in the folded text, in one pass over it.
+fn lists_in(folded: &str) -> u8 {
+    let t = folded.as_bytes();
+    let mut found = 0;
+    for i in 0..t.len() {
+        for &(w, bits) in &WORDS_BY_FIRST[t[i] as usize] {
+            if found & bits != bits && t[i..].starts_with(w.as_bytes()) {
+                found |= bits;
+            }
+        }
+    }
+    found
+}
+
+/// What Readability's patterns find in a class or an id: the lists with a word in it, M_SHARE, and its weight (-25
+/// when NEGATIVE matches it, +25 when POSITIVE does).
+fn value_info(v: &str) -> (u8, u8, i32) {
+    let f = fold(v);
+    let lists = lists_in(&f);
+    let mut weight = 0;
+    if lists & L_NEGATIVE != 0 || negative_anchored(&f) {
+        weight -= 25;
+    }
+    if lists & L_POSITIVE != 0 {
+        weight += 25;
+    }
+    let share = if share(v) { M_SHARE } else { 0 };
+    (lists, share, weight)
 }
 
 /// `$` of .NET: the end, or before a '\n' that ends the text.
@@ -2314,45 +2363,25 @@ fn at_end(s: &str, i: usize) -> bool {
     i == s.len() || i + 1 == s.len() && s.as_bytes()[i] == b'\n'
 }
 
-/// Readability's NEGATIVE pattern, with its `^hid$| hid$| hid |^hid `.
-fn negative(folded: &str) -> bool {
-    if any_of(folded, NEGATIVE) {
-        return true;
-    }
+/// The anchored words of Readability's NEGATIVE pattern: `^hid$| hid$|^hid ` (" hid " is in the list).
+fn negative_anchored(folded: &str) -> bool {
     if folded.starts_with("hid") && (at_end(folded, 3) || folded[3..].starts_with(' ')) {
         return true;
     }
-    memchr::memmem::find_iter(folded.as_bytes(), b" hid").any(|i| at_end(folded, i + 4))
+    find_iter(folded, " hid").any(|i| at_end(folded, i + 4))
 }
 
 /// `(\b|_)(share|sharedaddy)(\b|_)`.
 fn share(s: &str) -> bool {
-    let chars: Vec<char> = s
-        .chars()
-        .map(|c| {
-            if c == '\u{212A}' {
-                'k'
-            } else {
-                c.to_ascii_lowercase()
-            }
-        })
-        .collect();
-    let at = |i: usize, w: &str| -> bool {
-        let w: Vec<char> = w.chars().collect();
-        i + w.len() <= chars.len() && chars[i..i + w.len()] == w[..]
-    };
+    let f = fold(s);
+    let f = f.as_ref();
     let edge = |c: Option<char>| -> bool { c.map_or(true, |c| c == '_' || !is_boundary_word(c)) };
-    for i in 0..chars.len() {
-        if !at(i, "share") || !edge(i.checked_sub(1).map(|p| chars[p])) {
-            continue;
-        }
-        if edge(chars.get(i + 5).copied())
-            || at(i, "sharedaddy") && edge(chars.get(i + 10).copied())
-        {
-            return true;
-        }
-    }
-    false
+    let found = find_iter(f, "share").any(|i| {
+        edge(f[..i].chars().next_back())
+            && (edge(f[i + 5..].chars().next())
+                || f[i + 5..].starts_with("daddy") && edge(f[i + 10..].chars().next()))
+    });
+    found
 }
 
 /// `display\s*:\s*none|visibility\s*:\s*hidden`.
@@ -2360,7 +2389,7 @@ fn hidden_style(style: &str) -> bool {
     let f = fold(style);
     let f = f.as_ref();
     let after = |word: &str, value: &str| -> bool {
-        memchr::memmem::find_iter(f.as_bytes(), word.as_bytes()).any(|i| {
+        find_iter(f, word).any(|i| {
             let rest = f[i + word.len()..].trim_start();
             rest.strip_prefix(':')
                 .is_some_and(|r| r.trim_start().starts_with(value))
@@ -2396,10 +2425,11 @@ fn videos(value: &str) -> bool {
         let mut chars = rest.chars();
         matches!(chars.next(), Some(c) if c != '\n') && chars.as_str().starts_with("bilibili.com")
     };
-    memchr::memmem::find_iter(f.as_bytes(), b"//").any(|i| {
+    let found = find_iter(f, "//").any(|i| {
         let r = &f[i + 2..];
         r.strip_prefix("www.").is_some_and(host) || host(r)
-    })
+    });
+    found
 }
 
 /// The words of a text in lower case when it is all of one, `^(...)$`.
