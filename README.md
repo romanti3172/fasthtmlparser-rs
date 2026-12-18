@@ -12,8 +12,8 @@ becomes a flat list of tags that hold only positions in the source. Text, attrib
 ask for them, and a value that needs no decoding is a slice of the page.
 
 The whole API is ported: the parser, attributes, HTML5 entities, visible text and text with line breaks,
-`find` / `find_all`, navigation, links, XPath 1.0, CSS selectors and the one-call shortcuts, attributes and forms, and
-HTML to Markdown. The parser is also
+`find` / `find_all`, navigation, links, XPath 1.0, CSS selectors and the one-call shortcuts, attributes and forms,
+HTML to Markdown and the HTML sanitizer. The parser is also
 available in [other languages](#other-languages).
 
 ```toml
@@ -196,6 +196,51 @@ assert_eq!(html_to_markdown("<h2>Title</h2><p>Some <b>bold</b> text</p>"), "## T
   26 kinds of hostile markup of up to a few MB, such as 100,000 nested quotes or a `colspan=1000` cell over 100,000
   rows). Lines end with LF; the result has no line break at its start or end.
 
+## Sanitizing HTML
+
+`sanitize()` makes untrusted HTML (comments, posts, e-mails, scraped pages) safe to put in a page. The output is the
+same, byte for byte, as `Sanitize()` of the .NET version.
+
+```rust
+use fasthtmlparser::{sanitize_html, Document, SanitizeOptions};
+
+let safe = sanitize_html(r#"<p onclick="steal()">Hi <script>alert(1)</script></p>"#);
+assert_eq!(safe, "<p>Hi </p>");
+
+let mut options = SanitizeOptions {
+    link_rel: Some("nofollow noopener".into()), // every link gets this rel
+    ..SanitizeOptions::default()
+};
+options.allowed_attributes.remove("style");
+options.allowed_tags.insert("iframe".into()); // video embeds
+options.removed_with_content.remove("iframe");
+
+let doc = Document::parse_with_url(
+    r#"<a href="../about" style="color:red">About</a> <a href="JaVaScRiPt:alert(1)">x</a>"#,
+    "https://example.com/post/1",
+);
+// relative links made absolute
+assert_eq!(
+    doc.sanitize_with(&options),
+    r#"<a href="https://example.com/about" rel="nofollow noopener">About</a> <a>x</a>"#
+);
+// one part of the page
+assert_eq!(doc.css_first("a").unwrap().sanitize(), r#"<a href="https://example.com/about" style="color: red">About</a>"#);
+```
+
+- Only the allowed tags, attributes, URL schemes (`http`, `https`, `mailto`, `tel`, relative) and CSS properties
+  with plain values are kept; every set of `SanitizeOptions` can be changed. A tag that is not allowed is left out
+  and its text stays; `script`, `style`, form controls, frames and media go with their content.
+- Never kept, whatever the options say: event handlers, `srcdoc`, `script`, `style`, `template`, `noscript`, `svg`,
+  `math` and the other tags whose content a browser does not read as HTML. Hidden schemes (`JaVaScRiPt:`,
+  `jav&#x09;ascript:`, entities, control chars) are found; CSS with `url(`, `expression` or escapes is dropped.
+- The result is written anew: lower-case tags, attributes in double quotes, every text and value escaped, every
+  element closed and the end tags a browser would imply written where it would imply them. Sanitizing the result
+  again changes nothing (`src/tests_sanitize.rs` checks it on random broken markup and on 12 kinds of hostile
+  markup, such as 100,000 nested `<div>`, all in linear time).
+- `Document::sanitize()` (with a page URL relative links and images are made absolute), `Node::sanitize()` (the tag
+  with its content), `sanitize_html()` (no page URL) and their `_with` forms taking `&SanitizeOptions`.
+
 ## Same results as the .NET version
 
 The conformance tests (`src/tests.rs`) compare the Rust port with z3l.FastHtmlParser 1.4.1 (.NET) on the 121 pages of
@@ -221,6 +266,9 @@ with a lone CR.
   options, without links and images and without images, `html_to_markdown()` of the source, and both `markdown()`
   of up to six blocks of each page (647 in all) must be identical, byte for byte. The Markdown of the 14 test pages
   is also compared with the `.md` files the .NET tests save next to them (`testdata/*/*.md`).
+- `sanitize_as_dotnet` (`src/tests_features.rs`): on the same 613 pages, `sanitize()` of the page with the default
+  options and with the two option sets of the .NET tool (every switch of `SanitizeOptions` used), `sanitize_html()`
+  of the source, and `sanitize()` of up to six blocks of each page (647 in all) must be identical, byte for byte.
 
 All pass, with one documented exception: on the page nested 600 levels deep, where the .NET result depends on the
 order of an unstable sort.
@@ -269,6 +317,18 @@ for, the parsed document and the result included (`cargo run --release -- --mark
 | books, 51 KB | **191 μs**, 97 KB | 1,765 μs (9x), 639 KB | 2,639 μs (14x), 651 KB |
 | books x10, 510 KB | **1,862 μs**, 961 KB | 19,451 μs (10x), 5,669 KB | 27,671 μs (15x), 6,354 KB |
 
+Sanitize with the default options: parse the page and sanitize it, against [ammonia](https://crates.io/crates/ammonia)
+4 with its default builder (on html5ever); the comment is the one of the .NET benchmark, with the usual tricks in it
+(`cargo run --release -- --sanitize`).
+
+| Page | fasthtmlparser | ammonia |
+|---|---:|---:|
+| a comment, 1 KB | **7.4 μs**, 4 KB | 50 μs (7x), 13 KB |
+| quotes, 11 KB | **78 μs**, 30 KB | 520 μs (7x), 143 KB |
+| laptops, 38 KB | **177 μs**, 94 KB | 1,564 μs (9x), 373 KB |
+| books, 51 KB | **218 μs**, 130 KB | 2,130 μs (10x), 548 KB |
+| books x10, 510 KB | **2,054 μs**, 1,282 KB | 20,979 μs (10x), 5,251 KB |
+
 ## Layout
 
 - `src/parse.rs`: the scanner and the HTML5 optional-end-tag rules (port of `ParsingCore.cs`)
@@ -278,14 +338,15 @@ for, the parsed document and the result included (`cargo run --release -- --mark
 - `src/forms.rs`: forms and the fields they submit (port of `HtmlForm.cs`)
 - `src/markdown.rs`: HTML to Markdown (port of `Core/Markdown/MarkdownConverter*.cs`); `src/markdown_chars.rs`: the
   Unicode categories it asks about as .NET sees them, generated by `python tools/gen_markdown_chars.py`
+- `src/sanitize.rs`: the HTML sanitizer (port of `Core/Sanitizer/*.cs` and `SanitizeOptions.cs`)
 - `src/css.rs`: CSS selectors; `src/xpath.rs`: XPath 1.0
 - `src/shortcuts.rs`: the one-call shortcuts
 - `src/names.rs`, `src/attr_names.rs`, `src/entities.rs`: generated by `python tools/gen.py ../fasthtmlparser` from
   the tables of the Go port (themselves generated from the C# sources)
 - `bench/`: benchmarks in their own workspace, so the library has one dependency
 - `tools/conformance/`: builds the conformance data from the .NET version (a copy of the canonical tool in
-  z3l.FastHtmlParser; `testdata/features` also holds the .NET data of the features still to come: Sanitize,
-  JSON-LD and Article)
+  z3l.FastHtmlParser; `testdata/features` also holds the .NET data of the features still to come: JSON-LD and
+  Article)
 
 ## Other languages
 

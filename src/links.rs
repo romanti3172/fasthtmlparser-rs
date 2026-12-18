@@ -82,6 +82,7 @@ pub(crate) struct Url {
     raw_query: Vec<u8>,
     fragment: Vec<u8>, // decoded
     raw_fragment: Vec<u8>,
+    has_fragment: bool, // a '#', also with nothing after it: System.Uri keeps "page#"
 }
 
 struct UrlError;
@@ -345,6 +346,7 @@ fn parse_url(raw: &[u8]) -> Result<Url> {
         Some(h) => &raw[..h],
     })?;
     if let Some(h) = hash {
+        u.has_fragment = true;
         let frag = &raw[h + 1..];
         u.fragment = unescape(frag, Mode::Fragment)?;
         u.raw_fragment = if escape(&u.fragment, Mode::Fragment) == frag {
@@ -481,9 +483,11 @@ fn resolve_reference(base: &Url, r: &Url) -> Result<Url> {
     }
     if r.path.is_empty() && !r.force_query && r.raw_query.is_empty() {
         url.raw_query = base.raw_query.clone();
-        if r.fragment.is_empty() {
+        // "#" gives the page with an empty fragment, as System.Uri resolves it (net/url keeps the page's own)
+        if !r.has_fragment {
             url.fragment = base.fragment.clone();
             url.raw_fragment = base.raw_fragment.clone();
+            url.has_fragment = base.has_fragment;
         }
     }
     if r.path.is_empty() && !base.opaque.is_empty() {
@@ -605,7 +609,7 @@ fn display_string(u: &Url) -> String {
         b.push(b'?');
         unescape_for_display(&u.raw_query, &mut b);
     }
-    if !u.fragment.is_empty() {
+    if u.has_fragment {
         b.push(b'#');
         unescape_for_display(&escaped_fragment(u), &mut b);
     }
@@ -648,11 +652,15 @@ pub(crate) fn correct_link(raw: &str, page_url: &str, base: Option<&Url>) -> Str
     if is_absolute_link(&link) {
         return link.into_owned();
     }
-    let Ok(r) = parse_url(link.trim().as_bytes()) else {
-        return link.into_owned();
-    };
-    match resolve_reference(base, &r) {
-        Ok(u) => display_string(&u),
-        Err(_) => link.into_owned(),
+    match resolve(&link, base) {
+        Some(u) => u,
+        None => link.into_owned(),
     }
+}
+
+/// A link without a scheme of its own made absolute against the page, as System.Uri combines them; None when the
+/// link cannot be read.
+pub(crate) fn resolve(link: &str, base: &Url) -> Option<String> {
+    let r = parse_url(link.trim().as_bytes()).ok()?;
+    resolve_reference(base, &r).ok().map(|u| display_string(&u))
 }

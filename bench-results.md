@@ -48,3 +48,18 @@ Windows 10, AMD Ryzen 7 3800X, rustc 1.100.0, `cargo run --release` in bench/ (2
 | books x10 510 KB | fasthtmlparser (parse + markdown) | 1862.4 µs | 287 MB/s | 961 KB | 958 KB |
 | books x10 510 KB | htmd | 19451.2 µs | 28 MB/s | 5669 KB | 3605 KB |
 | books x10 510 KB | html2md | 27671.0 µs | 19 MB/s | 6354 KB | 3934 KB |
+
+`cargo run --release -- --sanitize` (2026-12-18, rustc 1.100.0): parse + sanitize with the default options; ammonia 4 with its default builder (`ammonia::clean`).
+
+| Sanitize | library | time | throughput | allocated | peak |
+|---|---|---:|---:|---:|---:|
+| comment 1 KB | fasthtmlparser (parse + sanitize) | 7.4 µs | 109 MB/s | 4 KB | 4 KB |
+| comment 1 KB | ammonia (default) | 50.2 µs | 16 MB/s | 13 KB | 10 KB |
+| quotes 11 KB | fasthtmlparser (parse + sanitize) | 78.1 µs | 145 MB/s | 30 KB | 29 KB |
+| quotes 11 KB | ammonia (default) | 519.5 µs | 22 MB/s | 143 KB | 111 KB |
+| laptops 38 KB | fasthtmlparser (parse + sanitize) | 177.3 µs | 218 MB/s | 94 KB | 91 KB |
+| laptops 38 KB | ammonia (default) | 1564.0 µs | 25 MB/s | 373 KB | 293 KB |
+| books 51 KB | fasthtmlparser (parse + sanitize) | 217.7 µs | 246 MB/s | 130 KB | 124 KB |
+| books 51 KB | ammonia (default) | 2130.4 µs | 25 MB/s | 548 KB | 438 KB |
+| books x10 510 KB | fasthtmlparser (parse + sanitize) | 2053.5 µs | 261 MB/s | 1282 KB | 1221 KB |
+| books x10 510 KB | ammonia (default) | 20979.1 µs | 26 MB/s | 5251 KB | 4250 KB |

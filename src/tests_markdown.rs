@@ -508,7 +508,7 @@ fn markdown_of_the_head_is_empty_but_a_title_asked_for_gives_its_text() {
 
 // ----- the test pages -----
 
-const FIXTURES: [(&str, &str); 14] = [
+pub(crate) const FIXTURES: [(&str, &str); 14] = [
     ("quotes/page1.html", "https://quotes.toscrape.com/"),
     ("quotes/page2.html", "https://quotes.toscrape.com/page/2/"),
     (
@@ -555,7 +555,7 @@ const FIXTURES: [(&str, &str); 14] = [
     ),
 ];
 
-fn read_fixture(path: &str) -> String {
+pub(crate) fn read_fixture(path: &str) -> String {
     let file = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("testdata")
         .join(path);

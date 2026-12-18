@@ -1,4 +1,5 @@
-"""Writes src/markdown_chars.rs: the Unicode categories that Markdown() asks about, as .NET's char methods give them.
+"""Writes src/markdown_chars.rs: the Unicode categories that Markdown() and Sanitize() ask about, as .NET's char
+methods give them.
 
     python tools/gen_markdown_chars.py
 
@@ -38,5 +39,7 @@ text = (
     + "\n"
     + table("LETTER_OR_DIGIT", "char.IsLetterOrDigit: the categories L* and Nd.",
             ranges(lambda c: c[0] == "L" or c == "Nd"))
+    + "\n"
+    + table("LETTER", "char.IsLetter: the categories L*.", ranges(lambda c: c[0] == "L"))
 )
 Path(__file__).resolve().parent.parent.joinpath("src", "markdown_chars.rs").write_text(text, encoding="utf-8", newline="\n")

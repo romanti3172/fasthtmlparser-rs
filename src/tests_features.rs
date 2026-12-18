@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 
 use serde_json::{json, Value};
 
-use crate::{html_to_markdown, Document, MarkdownOptions};
+use crate::{html_to_markdown, sanitize_html, Document, MarkdownOptions, SanitizeOptions};
 
 /// The page URL the .NET dump uses (tools/conformance/Features.cs).
 const PAGE_URL: &str = "https://Example.com:443/catalog/page-1.html?sort=asc#top";
@@ -210,6 +210,88 @@ fn markdown_as_dotnet() {
         }
     }
     println!("{pages} pages, {scopes} scopes: Markdown as .NET");
+    assert!(
+        failed.is_empty(),
+        "{} of {pages} pages differ:\n{}",
+        failed.len(),
+        failed.join("\n\n")
+    );
+}
+
+/// The two option sets of Features.cs besides the default one, so that every switch of SanitizeOptions is used.
+fn sanitize_a() -> SanitizeOptions {
+    let mut options = SanitizeOptions {
+        link_rel: Some("nofollow noopener".into()),
+        ..SanitizeOptions::default()
+    };
+    options.allowed_attributes.remove("style");
+    options.allowed_tags.insert("iframe".into());
+    options.removed_with_content.remove("iframe");
+    options.allowed_schemes.insert("ftp".into());
+    options.allowed_css_properties.remove("color");
+    options
+}
+
+fn sanitize_b() -> SanitizeOptions {
+    SanitizeOptions {
+        allow_data_attributes: true,
+        allow_data_images: true,
+        absolute_urls: false,
+        ..SanitizeOptions::default()
+    }
+}
+
+/// What Features.cs writes for Sanitize, in the same shape.
+fn dump_sanitize(doc: &Document, source: &str) -> Value {
+    let scopes: Vec<Value> = doc
+        .css("article, main, table, ul, ol, blockquote, pre, dl, form, p")
+        .into_iter()
+        .take(6)
+        .map(|t| json!([t.index(), t.sanitize()]))
+        .collect();
+    json!({
+        "page": doc.sanitize(),
+        "pageA": doc.sanitize_with(&sanitize_a()),
+        "pageB": doc.sanitize_with(&sanitize_b()),
+        "text": sanitize_html(source), // no page URL
+        "scopes": scopes,
+    })
+}
+
+#[test]
+fn sanitize_as_dotnet() {
+    let (mut pages, mut scopes) = (0, 0);
+    let mut failed = Vec::new();
+    for (input, expected) in SETS {
+        for file in json_files(&root().join(expected)) {
+            let name = file.file_stem().unwrap().to_string_lossy().into_owned();
+            let source = String::from_utf8(
+                fs::read(root().join(input).join(format!("{name}.html"))).unwrap(),
+            )
+            .unwrap();
+            let want: Value = serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
+            let want = want["sanitize"].clone();
+            let doc = Document::parse_with_url(source.clone(), PAGE_URL);
+            let got = dump_sanitize(&doc, &source);
+            pages += 1;
+            scopes += want["scopes"].as_array().map_or(0, |l| l.len());
+
+            let mut problems = Vec::new();
+            for field in ["page", "pageA", "pageB", "text", "scopes"] {
+                if got[field] != want[field] {
+                    problems.push(format!(
+                        "{field}:\n  rust: {}\n  .net: {}",
+                        clip(&got[field]),
+                        clip(&want[field])
+                    ));
+                }
+            }
+            if !problems.is_empty() {
+                failed.push(format!("{}:\n{}", file.display(), problems.join("\n")));
+            }
+        }
+    }
+    println!("{pages} pages, {scopes} scopes: Sanitize as .NET");
     assert!(
         failed.is_empty(),
         "{} of {pages} pages differ:\n{}",
