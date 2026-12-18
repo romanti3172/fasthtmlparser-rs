@@ -1,0 +1,17 @@
+<form id="f">
+  <input name="noValue"><input value="no name"><input name="off" disabled value="x">
+  <input type="checkbox" name="c1" checked><input type="checkbox" name="c2" value="yes" checked>
+  <input type="checkbox" name="c3" value="no">
+  <input type="radio" name="r" value="1" checked><input type="radio" name="r" value="2" checked>
+  <select name="s1"><option disabled>a<option value="b">B</select>
+  <select name="s2"><option>a<option selected>  b  c  <option selected>d</select>
+  <select name="s3" multiple><option selected>a<option>b<option selected value="c">C</select>
+  <select name="s4" size="3"><option>a</select>
+  <select name="s5"><optgroup disabled><option selected>a</optgroup></select>
+  <textarea name="t">
+line1
+line2 &amp; more</textarea>
+  <fieldset disabled><legend><input name="inLegend" value="1"></legend><input name="inFieldset" value="2"></fieldset>
+  <input type="file" name="file"><input type="reset" name="reset"><button name="b">B</button>
+</form>
+<input name="outside" value="o" form="f"><input name="other" value="x" form="missing">

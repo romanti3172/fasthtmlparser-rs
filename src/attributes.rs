@@ -298,3 +298,81 @@ impl<'a> AttrScanner<'a> {
         }
     }
 }
+
+/// An attribute of a tag, as [`Node::attributes`] returns it: the name in lower case and the value decoded, as a
+/// browser reads them.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Attribute<'a> {
+    /// The name in lower case (`DATA-ID` → `data-id`).
+    pub name: Cow<'a, str>,
+    /// The value with character references decoded (`title="It&#39;s"` → `It's`), as [`Node::attr`] returns it;
+    /// "" for an attribute without a value (`<input disabled>`).
+    pub value: Cow<'a, str>,
+    raw: Option<&'a str>,
+}
+
+impl<'a> Attribute<'a> {
+    /// The value exactly as written in the source, as [`Node::attr_raw`] returns it.
+    pub fn body(&self) -> &'a str {
+        self.raw.unwrap_or("")
+    }
+
+    /// Whether the attribute has a value: false for `<input disabled>`, true for `disabled=""`.
+    pub fn has_value(&self) -> bool {
+        self.raw.is_some()
+    }
+}
+
+impl std::fmt::Display for Attribute<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        if self.has_value() {
+            write!(f, "{}=\"{}\"", self.name, self.value)
+        } else {
+            f.write_str(&self.name)
+        }
+    }
+}
+
+impl<'a> Node<'a> {
+    /// All attributes of the tag in source order, as a browser reads them: names in lower case, values decoded, and
+    /// of attributes with the same name only the first one (`<a id=1 ID=2>` has one id, `1`). Empty for a comment,
+    /// a doctype or an XML declaration. [`Node::attrs`] gives the raw names and values.
+    pub fn attributes(&self) -> Vec<Attribute<'a>> {
+        let mut list: Vec<Attribute<'a>> = Vec::new();
+        if !crate::xpath::is_element(self.doc, self.index()) {
+            return list;
+        }
+        let mut s = AttrScanner::new(*self);
+        while let Some(a) = s.next_attr() {
+            let name = s.name(&a);
+            if list.iter().any(|x| equal_fold(&x.name, name)) {
+                continue;
+            }
+            let raw = a.value_start.map(|vs| &s.src[vs..vs + a.value_len]);
+            list.push(Attribute {
+                name: lower_name(name),
+                value: decode(raw.unwrap_or(""), true),
+                raw,
+            });
+        }
+        list
+    }
+}
+
+/// A name in lower case, as .NET's `ToLowerInvariant` writes it: one character for one character.
+fn lower_name(name: &str) -> Cow<'_, str> {
+    if !name.chars().any(|c| c.is_uppercase()) {
+        return Cow::Borrowed(name);
+    }
+    Cow::Owned(
+        name.chars()
+            .map(|c| {
+                let mut lower = c.to_lowercase();
+                match (lower.next(), lower.next()) {
+                    (Some(l), None) => l,
+                    _ => c,
+                }
+            })
+            .collect(),
+    )
+}

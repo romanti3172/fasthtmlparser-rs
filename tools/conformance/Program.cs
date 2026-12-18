@@ -4,10 +4,16 @@
 // - with queries.json: <expected>/queries/<page>.json, the results of every XPath and CSS query on the page
 //   (on the document and from a few tags), and <expected>/queries/compile.json, which queries compile.
 //   Results are stored as counts and hashes; --full stores the values themselves (for debugging a mismatch).
+// The features built on the parser (attributes, forms, Markdown, Sanitize, JSON-LD, Article): see Features.cs,
+//   dotnet run -c Release -- features <input dir> <expected dir>
+//   dotnet run -c Release -- articles <Mozilla readability test-pages dir> <expected dir>
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using z3l.FastHtmlParser;
+
+if (args.Length == 3 && args[0] == "features") { Features.Dump(args[1], args[2]); return; }
+if (args.Length == 3 && args[0] == "articles") { Features.DumpArticles(args[1], args[2]); return; }
 
 var input = args[0];
 var output = args[1];
