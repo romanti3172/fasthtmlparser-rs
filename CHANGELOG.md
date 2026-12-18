@@ -30,10 +30,25 @@ Bringing the port up to z3l.FastHtmlParser 1.9 (to be released as 1.10.0 with th
   never kept whatever the options say, hidden schemes (`jav&#x09;ascript:`, entities, control chars) are found, CSS
   is kept only with plain values. Idempotent, linear time on any markup (12 kinds of hostile markup tested); the
   output is byte for byte that of the .NET version.
+- Structured data (schema.org JSON-LD): `Document::json_ld()` reads the `<script type="application/ld+json">` blocks
+  into `StructuredData`: `items()` (arrays and `"@graph"` opened, context-only objects left out), `find()`,
+  `find_all()` (by type at any depth, without the schema.org prefix, in any case), `find_by_id()` and `errors()`
+  (`StructuredDataError` with the position of the block). A `StructuredItem` has `types()`, `id()`, `position()`,
+  `source()`, `value()`, `is()`, `has()` and the getters `get_string(s)`, `get_decimal`, `get_url(s)` (made absolute
+  against the page), `get_item(s)` (following `{"@id"}` references). Blocks are read again with the usual mistakes
+  put right (raw line breaks and bad escapes in strings, trailing commas and semicolons, comments, CDATA,
+  `<!-- -->`, several objects in one block, a block escaped as HTML). The model is the .NET one: items in JSON-LD
+  form, `StructuredDataSource` for microdata and Open Graph later.
+- `JsonValue`: the crate's own JSON value and reader (no new dependency), taking and refusing what System.Text.Json
+  does with the options of the .NET version, keeping numbers as written, the order of the properties and repeated
+  ones. `Decimal`: .NET's `decimal` (96 bits, scale 0–28, the rounding and the trailing zeros of `decimal.TryParse`
+  and `JsonElement.TryGetDecimal`), printed as .NET prints it.
 - Conformance with the .NET version for these features (`src/tests_features.rs`) on 613 pages. The conformance tool
   in `tools/conformance` is the new canonical copy from z3l.FastHtmlParser, and `testdata/features` holds the .NET
   data of all features (Markdown, Sanitize, JSON-LD and Article too, for the next stages). Markdown and Sanitize:
-  613 pages and 647 blocks each, all fields identical.
+  613 pages and 647 blocks each, all fields identical. JSON-LD (`src/tests_jsonld.rs`): 613 pages, every field of
+  the items, getters, errors, `find_all` and `find_by_id` identical; also 6,000 random JSON-LD pages and 30,000
+  random JSON texts checked against the .NET tool and System.Text.Json during development.
 
 ### Changed
 
@@ -42,5 +57,11 @@ Bringing the port up to z3l.FastHtmlParser 1.9 (to be released as 1.10.0 with th
   char (`jav&#x09;ascript:x`) are resolved as paths instead of being returned as written, and a path with a space or a
   non-ASCII char keeps its other chars as written (`/a b/c(d)` gave `/a b/c%28d%29`). This changes `href()` and
   `src()` for such links only.
+- Links are resolved as `System.Uri` does in more cases (found by the JSON-LD conformance and random pages checked
+  against .NET): a '%' that starts no escape is written `%25`, a backslash in the path of an http(s) link is a
+  slash, `https:/a` and `https:a` on an https page are relative, `:a` is a path, `C:\x` gives `file:///C:/x`, an
+  IPv6 host keeps its brackets, a host with chars System.Uri does not take is not resolved, `<>"{}|^` and the like
+  in a path or fragment are kept as written, and U+FFFD, noncharacters and private-use chars (outside the query) are
+  written escaped. This changes `href()`, `src()`, Markdown and Sanitize for such links only.
 - `href="#"` (and any link that is only "#") resolves to the page with an empty fragment (`…/page.html?q=1#`), as
   `System.Uri` resolves it; it gave the page's own fragment (found by the Sanitize conformance).

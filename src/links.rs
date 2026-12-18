@@ -3,6 +3,8 @@
 //! Resolution follows RFC 3986 the way the Go port does it (net/url: Parse + ResolveReference), byte for byte:
 //! URLs are handled as byte strings, so percent-escapes of non-ASCII text work as in Go.
 
+use std::borrow::Cow;
+
 use crate::chars::is_hex;
 use crate::decode::decode;
 use crate::{attr, Node};
@@ -225,6 +227,16 @@ fn valid_encoded(s: &[u8], mode: Mode) -> bool {
                     | b'['
                     | b']'
                     | b'%'
+                    // System.Uri.ToString writes these as they are written
+                    | b'"'
+                    | b'<'
+                    | b'>'
+                    | b'\\'
+                    | b'^'
+                    | b'`'
+                    | b'{'
+                    | b'|'
+                    | b'}'
             )
             || !should_escape(c, mode)
     })
@@ -593,7 +605,14 @@ fn display_string(u: &Url) -> String {
                 b.push(b'@');
             }
             let (host, port) = split_host_port(&u.host);
+            let ipv6 = u.host.first() == Some(&b'[');
+            if ipv6 {
+                b.push(b'[');
+            }
             b.extend(String::from_utf8_lossy(host).to_lowercase().into_bytes());
+            if ipv6 {
+                b.push(b']');
+            }
             if !port.is_empty() && port != default_port(&scheme) {
                 b.push(b':');
                 b.extend_from_slice(port);
@@ -603,17 +622,52 @@ fn display_string(u: &Url) -> String {
         if path.is_empty() && !u.host.is_empty() {
             path = b"/".to_vec();
         }
-        unescape_for_display(&path, &mut b);
+        display_part(&path, false, &mut b);
     }
     if !u.raw_query.is_empty() || u.force_query {
         b.push(b'?');
-        unescape_for_display(&u.raw_query, &mut b);
+        display_part(&u.raw_query, true, &mut b);
     }
     if u.has_fragment {
         b.push(b'#');
-        unescape_for_display(&escaped_fragment(u), &mut b);
+        display_part(&escaped_fragment(u), false, &mut b);
     }
     String::from_utf8_lossy(&b).into_owned()
+}
+
+/// A path, query or fragment as System.Uri.ToString writes it: escapes decoded (see [`unescape_for_display`]), but a
+/// char that an IRI may not have stays escaped: C1 controls, U+FFFD, noncharacters, and private-use chars outside
+/// the query (RFC 3987 ucschar and iprivate).
+fn display_part(part: &[u8], query: bool, out: &mut Vec<u8>) {
+    let mut decoded = Vec::with_capacity(part.len());
+    unescape_for_display(part, &mut decoded);
+    if decoded.is_ascii() {
+        out.extend_from_slice(&decoded);
+        return;
+    }
+    let text = String::from_utf8_lossy(&decoded);
+    for c in text.chars() {
+        if c.is_ascii() || is_iri_char(c as u32, query) {
+            let mut buf = [0u8; 4];
+            out.extend_from_slice(c.encode_utf8(&mut buf).as_bytes());
+        } else {
+            let mut buf = [0u8; 4];
+            for &byte in c.encode_utf8(&mut buf).as_bytes() {
+                out.extend_from_slice(&[
+                    b'%',
+                    UPPER_HEX[(byte >> 4) as usize],
+                    UPPER_HEX[(byte & 15) as usize],
+                ]);
+            }
+        }
+    }
+}
+
+fn is_iri_char(c: u32, query: bool) -> bool {
+    let ucschar = matches!(c, 0xA0..=0xD7FF | 0xF900..=0xFDCF | 0xFDF0..=0xFFEF)
+        || (0x10000..=0xEFFFD).contains(&c) && (c & 0xFFFF) <= 0xFFFD;
+    let private = matches!(c, 0xE000..=0xF8FF | 0xF0000..=0xFFFFD | 0x100000..=0x10FFFD);
+    ucschar || query && private
 }
 
 /// Parses a page URL with its own scheme and host; None for anything else.
@@ -635,8 +689,36 @@ fn equal_fold_bytes(a: &[u8], b: &[u8]) -> bool {
 }
 
 /// A link with its own scheme ("https://…", "mailto:…", "file:…"). "/path" and "//host/path" are relative.
-fn is_absolute_link(link: &str) -> bool {
-    parse_url(link.trim().as_bytes()).is_ok_and(|u| !u.scheme.is_empty())
+pub(crate) fn is_absolute_link(link: &str) -> bool {
+    let link = link.trim();
+    // System.Uri reads "C:\\x" as a file path, which is combined with the page (into "file:///C:/x")
+    if is_dos_path(link.as_bytes()) {
+        return false;
+    }
+    // "https:/a" and "https:a" are not absolute for System.Uri: these schemes need "//"
+    if let Ok((scheme, rest)) = get_scheme(link.as_bytes()) {
+        if needs_authority(scheme) && !rest.starts_with(b"//") {
+            return false;
+        }
+    }
+    parse_url(link.as_bytes()).is_ok_and(|u| !u.scheme.is_empty())
+}
+
+/// The schemes System.Uri reads only with an authority ("scheme://host").
+fn needs_authority(scheme: &[u8]) -> bool {
+    const SCHEMES: [&[u8]; 12] = [
+        b"http", b"https", b"ws", b"wss", b"ftp", b"file", b"gopher", b"nntp", b"news", b"telnet",
+        b"ldap", b"net.tcp",
+    ];
+    SCHEMES.iter().any(|s| s.eq_ignore_ascii_case(scheme))
+}
+
+/// "C:\\dir", "c:/dir": a path of Windows, which System.Uri reads as a file.
+fn is_dos_path(link: &[u8]) -> bool {
+    link.len() >= 3
+        && link[0].is_ascii_alphabetic()
+        && link[1] == b':'
+        && (link[2] == b'\\' || link[2] == b'/')
 }
 
 /// The raw attribute value with its character references decoded and made absolute against the page.
@@ -661,6 +743,85 @@ pub(crate) fn correct_link(raw: &str, page_url: &str, base: Option<&Url>) -> Str
 /// A link without a scheme of its own made absolute against the page, as System.Uri combines them; None when the
 /// link cannot be read.
 pub(crate) fn resolve(link: &str, base: &Url) -> Option<String> {
-    let r = parse_url(link.trim().as_bytes()).ok()?;
+    let link = link.trim();
+    if is_dos_path(link.as_bytes()) {
+        return Some(format!("file:///{}", link.replace('\\', "/")));
+    }
+    let mut own: Cow<'_, [u8]> = Cow::Borrowed(link.as_bytes());
+    match get_scheme(link.as_bytes()) {
+        Ok((scheme, rest)) if !scheme.is_empty() => {
+            // "https:/a" with an https page is "/a"; any other scheme of its own is not combined with the page
+            if !scheme.eq_ignore_ascii_case(&base.scheme)
+                || rest.starts_with(b"//")
+                || !needs_authority(scheme)
+            {
+                return None;
+            }
+            own = if rest.first().is_some_and(|&c| c == b'?' || c == b'#') {
+                // "https:?q" is "./?q" for System.Uri
+                Cow::Owned([b"./", rest].concat())
+            } else {
+                Cow::Borrowed(rest)
+            };
+        }
+        // ":a" is a path for System.Uri
+        Err(_) => own = Cow::Owned([b"./", link.as_bytes()].concat()),
+        _ => {}
+    }
+    let mut link = as_system_uri_reads(&own, base);
+    if link.starts_with(b"//") && !own.starts_with(b"//") {
+        // "/\\x": the slashes come from a backslash, so this is a path ("//x" on the page's host), not a host
+        link = Cow::Owned([b"/.", &link[..]].concat());
+    }
+    let r = parse_url(&link).ok()?;
+    // "//host/path": System.Uri takes fewer chars in a host than net/url
+    if !r.host.is_empty() && !valid_host(&r.host) {
+        return None;
+    }
     resolve_reference(base, &r).ok().map(|u| display_string(&u))
+}
+
+/// What System.Uri does to a relative link before it combines it with the page: a '%' that does not start an
+/// escape is escaped ("15%" is "15%25"), and for http, https, ws, wss, ftp and file a backslash in the path is a
+/// slash ("a\\b" is "a/b"; not in the query and the fragment).
+fn as_system_uri_reads<'a>(link: &'a [u8], base: &Url) -> Cow<'a, [u8]> {
+    let slashes = matches!(
+        &base.scheme[..],
+        b"http" | b"https" | b"ws" | b"wss" | b"ftp" | b"file"
+    ) && link
+        .iter()
+        .take_while(|&&c| c != b'?' && c != b'#')
+        .any(|&c| c == b'\\');
+    let bad_percent = memchr::memchr_iter(b'%', link)
+        .any(|i| !(i + 2 < link.len() && is_hex(link[i + 1]) && is_hex(link[i + 2])));
+    if !slashes && !bad_percent {
+        return Cow::Borrowed(link);
+    }
+    let mut out = Vec::with_capacity(link.len() + 8);
+    let mut in_path = true;
+    for (i, &c) in link.iter().enumerate() {
+        if c == b'?' || c == b'#' {
+            in_path = false;
+        }
+        if c == b'%' && !(i + 2 < link.len() && is_hex(link[i + 1]) && is_hex(link[i + 2])) {
+            out.extend_from_slice(b"%25");
+        } else if c == b'\\' && in_path && slashes {
+            out.push(b'/');
+        } else {
+            out.push(c);
+        }
+    }
+    Cow::Owned(out)
+}
+
+/// A host System.Uri takes: none of its delimiters and sub-delimiters (an IPv6 address in brackets, a port after
+/// ':').
+fn valid_host(host: &[u8]) -> bool {
+    let (name, _) = split_host_port(host);
+    if host.first() == Some(&b'[') {
+        return true;
+    }
+    !name
+        .iter()
+        .any(|c| b"!\"$%&'()*+,:;<=>[\\]^`{|}~".contains(c))
 }

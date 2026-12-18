@@ -241,6 +241,66 @@ assert_eq!(doc.css_first("a").unwrap().sanitize(), r#"<a href="https://example.c
 - `Document::sanitize()` (with a page URL relative links and images are made absolute), `Node::sanitize()` (the tag
   with its content), `sanitize_html()` (no page URL) and their `_with` forms taking `&SanitizeOptions`.
 
+## Structured data (JSON-LD)
+
+`json_ld()` reads the `<script type="application/ld+json">` blocks of a page: the products, offers, breadcrumbs,
+articles and organizations it describes for search engines. The items, the getters and the errors are those of
+`JsonLd()` of the .NET version.
+
+```rust
+use fasthtmlparser::Document;
+
+let doc = Document::parse_with_url(
+    r#"<script type="application/ld+json">
+    {"@context":"https://schema.org","@graph":[
+      {"@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","position":1,"name":"Phones","item":"/c/phones"}]},
+      {"@type":"Product","name":"Phone X","image":{"@type":"ImageObject","url":"/i/x.jpg"},
+       "offers":{"@type":"Offer","price":"1 990,50","priceCurrency":"EUR"}}]}
+    </script>"#,
+    "https://shop.example.com/p/1",
+);
+let data = doc.json_ld();
+
+let product = data.find("Product").unwrap(); // at the top, in "@graph" or inside another item
+let offer = product.get_item("offers").unwrap();
+assert_eq!(product.get_string("name").as_deref(), Some("Phone X"));
+assert_eq!(offer.get_decimal("price").unwrap().to_string(), "1990.50");
+assert_eq!(offer.get_string("priceCurrency").as_deref(), Some("EUR"));
+// absolute with the page URL, from a string or an ImageObject
+assert_eq!(product.get_url("image").as_deref(), Some("https://shop.example.com/i/x.jpg"));
+
+let crumbs = data.find("BreadcrumbList").unwrap().get_items("itemListElement");
+assert_eq!(crumbs[0].get_url("item").as_deref(), Some("https://shop.example.com/c/phones"));
+assert!(data.errors().is_empty());
+```
+
+- `items()` are the items at the top of the blocks (arrays and `"@graph"` opened); `find` / `find_all` find a type
+  at any depth (without the schema.org prefix, in any case), `find_by_id` and `get_items` follow `{"@id"}`
+  references.
+- The getters take the different ways sites write one thing: `1990` and `"1990"` (and `"1 990,50"`) give the same
+  `get_decimal`, a value or an array of them, `&amp;` in strings decoded. `get_decimal` gives a `Decimal` as .NET's
+  `decimal` (96 bits, the zeros after the point kept: `"1.50"` prints as `1.50`); `value()` is the item as a
+  `JsonValue`, with numbers as written and the properties in their order.
+- A block that is not JSON is read again with the usual mistakes put right (raw line breaks and bad escapes in
+  strings, trailing commas, comments, CDATA, `<!-- -->`, several objects in one block, a block escaped as HTML); what
+  still fails is in `errors()`, with the position of its `<script`. Nothing panics on hostile blocks (100,000 `[`,
+  a 1 MB string, deep nesting: tested in `src/tests_jsonld.rs`).
+- The JSON reader is the crate's own (no dependency): it takes and refuses what System.Text.Json does with the
+  options of the .NET version (comments, trailing commas, a depth of 64, several values in a row).
+- The items have the form of JSON-LD whatever the source: microdata and Open Graph will come as calls of their own.
+- Known differences, all on text no page writes: an escaped lone surrogate (`"\ud800"`) is read as U+FFFD (a Rust
+  string cannot hold it; .NET throws when the string is read), and the Windows paths `\\host\share` and
+  `file:///\x` are not resolved as `System.Uri` resolves them.
+
+| JSON-LD of a page: HTML → JSON of its blocks | fasthtmlparser | tl + serde_json | scraper + serde_json |
+|---|---:|---:|---:|
+| books, 51 KB, + a product block | **99 μs**, 70 KB | 202 μs (2x), 344 KB (5x) | 2,326 μs (24x), 468 KB (7x) |
+| books, 55 KB, + a shop graph (2 blocks, 4 KB) | **142 μs**, 85 KB | 245 μs (1.7x), 362 KB (4x) | 2,263 μs (16x), 497 KB (6x) |
+
+`cd bench && cargo run --release -- --jsonld` (Rust 1.100, Ryzen 7 3800X, Windows; time and memory allocated per
+page). The others find the blocks with their parser and read them with serde_json; `json_ld()` also repairs, opens
+`"@graph"` and makes the items. Parsing the page alone takes 91 μs of the 99 μs.
+
 ## Same results as the .NET version
 
 The conformance tests (`src/tests.rs`) compare the Rust port with z3l.FastHtmlParser 1.4.1 (.NET) on the 121 pages of
@@ -269,6 +329,12 @@ with a lone CR.
 - `sanitize_as_dotnet` (`src/tests_features.rs`): on the same 613 pages, `sanitize()` of the page with the default
   options and with the two option sets of the .NET tool (every switch of `SanitizeOptions` used), `sanitize_html()`
   of the source, and `sanitize()` of up to six blocks of each page (647 in all) must be identical, byte for byte.
+
+- `json_ld_as_dotnet` (`src/tests_jsonld.rs`): `json_ld()` on the same 613 pages: the items (types, id, position,
+  the value compared as JSON with numbers as written, and `get_string`, `get_strings`, `get_decimal`, `get_url`,
+  `get_urls`, `get_items` of every property), the positions of the blocks that could not be read, `find_all` of every
+  type and `find_by_id` of every id on the page must be identical. The JSON reader and the decimals are also checked
+  against System.Text.Json and .NET's `decimal` case by case.
 
 All pass, with one documented exception: on the page nested 600 levels deep, where the .NET result depends on the
 order of an unstable sort.

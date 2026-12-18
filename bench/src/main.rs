@@ -1,10 +1,12 @@
 //! Benchmarks of fasthtmlparser against scraper (html5ever + selectors), tl and skyscraper (XPath) on the same pages
 //! as the .NET and Go benchmarks. Each library must extract the same records first. HTML → Markdown is compared with
-//! htmd and html2md, Sanitize with ammonia (its default builder): the time and the memory allocated per page.
+//! htmd and html2md, Sanitize with ammonia (its default builder), JSON-LD with scraper or tl + serde_json on the
+//! script blocks: the time and the memory allocated per page.
 //!
 //!     cd bench && cargo run --release
 //!
-//! With `--check` it only checks the records; with `--markdown` or `--sanitize` it runs only that benchmark.
+//! With `--check` it only checks the records; with `--markdown`, `--sanitize` or `--jsonld` it runs only that
+//! benchmark.
 
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::hint::black_box;
@@ -465,6 +467,90 @@ fn sanitize_bench(pages: &[(&str, &str)]) {
     println!();
 }
 
+// ----- JSON-LD -----
+
+/// The block of the .NET benchmark (JsonLdBenchmarks.cs): a product on the books page.
+const PRODUCT_BLOCK: &str = r#"{"@context":"https://schema.org","@type":"Product","name":"A Light in the Attic","offers":{"@type":"Offer","price":"51.77","priceCurrency":"GBP"}}"#;
+
+/// A shop page as Yoast and the shops write it: a graph of a web page, its breadcrumbs, the site, the organization
+/// and a product with offers and images, and a second block with the breadcrumbs again.
+const SHOP_BLOCKS: &str = r#"<script type="application/ld+json">
+{"@context":"https://schema.org","@graph":[
+ {"@type":"WebPage","@id":"https://shop.example.com/p/iphone-16/#webpage","url":"https://shop.example.com/p/iphone-16/","name":"Apple iPhone 16 128GB Black – Example Shop","isPartOf":{"@id":"https://shop.example.com/#website"},"primaryImageOfPage":{"@id":"https://shop.example.com/p/iphone-16/#primaryimage"},"datePublished":"2026-09-20T08:00:00+00:00","dateModified":"2026-12-01T10:30:00+00:00","breadcrumb":{"@id":"https://shop.example.com/p/iphone-16/#breadcrumb"},"inLanguage":"en-US"},
+ {"@type":"ImageObject","@id":"https://shop.example.com/p/iphone-16/#primaryimage","url":"https://shop.example.com/img/iphone-16-black.jpg","contentUrl":"https://shop.example.com/img/iphone-16-black.jpg","width":1200,"height":1200},
+ {"@type":"BreadcrumbList","@id":"https://shop.example.com/p/iphone-16/#breadcrumb","itemListElement":[{"@type":"ListItem","position":1,"name":"Home","item":"https://shop.example.com/"},{"@type":"ListItem","position":2,"name":"Phones","item":"https://shop.example.com/c/phones/"},{"@type":"ListItem","position":3,"name":"Apple iPhone 16 128GB Black"}]},
+ {"@type":"WebSite","@id":"https://shop.example.com/#website","url":"https://shop.example.com/","name":"Example Shop","publisher":{"@id":"https://shop.example.com/#organization"},"potentialAction":[{"@type":"SearchAction","target":{"@type":"EntryPoint","urlTemplate":"https://shop.example.com/?s={search_term_string}"},"query-input":"required name=search_term_string"}]},
+ {"@type":"Organization","@id":"https://shop.example.com/#organization","name":"Example Shop Ltd.","url":"https://shop.example.com/","logo":{"@type":"ImageObject","url":"https://shop.example.com/logo.png","width":512,"height":512},"sameAs":["https://www.facebook.com/exampleshop","https://x.com/exampleshop"]},
+ {"@type":"Product","@id":"https://shop.example.com/p/iphone-16/#product","name":"Apple iPhone 16 128GB Black","sku":"30074323","gtin13":"0195949822537","brand":{"@type":"Brand","name":"Apple"},"description":"6.1-inch Super Retina XDR display, A18 chip, 48MP Fusion camera.","image":["https://shop.example.com/img/iphone-16-black.jpg","https://shop.example.com/img/iphone-16-black-2.jpg","https://shop.example.com/img/iphone-16-black-3.jpg"],
+  "aggregateRating":{"@type":"AggregateRating","ratingValue":"4.8","reviewCount":"1287"},
+  "offers":[{"@type":"Offer","url":"https://shop.example.com/p/iphone-16/","price":"799.00","priceCurrency":"USD","availability":"https://schema.org/InStock","itemCondition":"https://schema.org/NewCondition","seller":{"@id":"https://shop.example.com/#organization"},"priceValidUntil":"2027-12-31"},
+            {"@type":"Offer","url":"https://shop.example.com/p/iphone-16/?refurbished","price":"649.00","priceCurrency":"USD","availability":"https://schema.org/LimitedAvailability","itemCondition":"https://schema.org/RefurbishedCondition"}],
+  "mainEntityOfPage":{"@id":"https://shop.example.com/p/iphone-16/#webpage"}}]}
+</script>
+<script type="application/ld+json">{"@context":"https://schema.org","@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","position":1,"name":"Home","item":"https://shop.example.com/"},{"@type":"ListItem","position":2,"name":"Phones","item":"https://shop.example.com/c/phones/"}]}</script>
+"#;
+
+const JSONLD_URL: &str = "https://example.com/p/1";
+
+/// What a scraper does with the block: trimmed, CDATA taken off, no other repairs, no items out of "@graph".
+fn json_of(text: &str) -> serde_json::Value {
+    let mut t = text.trim();
+    t = t.strip_prefix("<![CDATA[").unwrap_or(t);
+    t = t.strip_suffix("]]>").unwrap_or(t);
+    serde_json::from_str(t).unwrap()
+}
+
+fn jsonld_fast(page: &str) -> usize {
+    Document::parse_with_url(page, JSONLD_URL).json_ld().len()
+}
+
+fn jsonld_scraper(selector: &scraper::Selector, page: &str) -> Vec<serde_json::Value> {
+    let doc = scraper::Html::parse_document(page);
+    doc.select(selector)
+        .map(|s| json_of(&s.text().collect::<String>()))
+        .collect()
+}
+
+fn jsonld_tl(page: &str) -> Vec<serde_json::Value> {
+    let dom = tl::parse(page, tl::ParserOptions::default()).unwrap();
+    let parser = dom.parser();
+    dom.query_selector("script[type='application/ld+json']")
+        .unwrap()
+        .filter_map(|h| h.get(parser))
+        .map(|n| json_of(&n.inner_text(parser)))
+        .collect()
+}
+
+fn jsonld_bench(pages: &[(&str, &str)]) {
+    println!("| JSON-LD | library | time | throughput | allocated | peak |\n|---|---|---:|---:|---:|---:|");
+    let selector = scraper::Selector::parse("script[type='application/ld+json']").unwrap();
+    for &(name, page) in pages {
+        // all have to read the same blocks: an error is not a faster result
+        let data = Document::parse_with_url(page, JSONLD_URL).json_ld();
+        let mut positions: Vec<usize> = data.items().iter().map(|i| i.position()).collect();
+        positions.dedup();
+        let blocks = positions.len();
+        assert!(data.errors().is_empty() && blocks > 0, "{name}");
+        assert_eq!(jsonld_scraper(&selector, page).len(), blocks, "{name}");
+        assert_eq!(jsonld_tl(page).len(), blocks, "{name}");
+
+        let n = page.len();
+        markdown_row(name, "fasthtmlparser (parse only)", n, &mut || {
+            black_box(Document::parse_with_url(black_box(page), JSONLD_URL));
+        });
+        markdown_row(name, "fasthtmlparser (parse + json_ld)", n, &mut || {
+            black_box(jsonld_fast(black_box(page)));
+        });
+        markdown_row(name, "scraper + serde_json", n, &mut || {
+            black_box(jsonld_scraper(&selector, black_box(page)));
+        });
+        markdown_row(name, "tl + serde_json", n, &mut || {
+            black_box(jsonld_tl(black_box(page)));
+        });
+    }
+    println!();
+}
+
 // ----- timing -----
 
 /// The median time per call of five batches.
@@ -575,6 +661,19 @@ fn main() {
         sanitize_bench(&sanitize_pages);
         return;
     }
+    let books_product = books.replace(
+        "</head>",
+        &format!("<script type=\"application/ld+json\">{PRODUCT_BLOCK}</script></head>"),
+    );
+    let books_shop = books.replace("</head>", &format!("{SHOP_BLOCKS}</head>"));
+    let jsonld_pages = [
+        ("books 51 KB + product block", books_product.as_str()),
+        ("books 55 KB + shop graph (2 blocks)", books_shop.as_str()),
+    ];
+    if std::env::args().any(|a| a == "--jsonld") {
+        jsonld_bench(&jsonld_pages);
+        return;
+    }
 
     println!("| task | library | time | throughput |\n|---|---|---:|---:|");
     for (name, page) in [
@@ -630,4 +729,5 @@ fn main() {
 
     markdown_bench(&markdown_pages);
     sanitize_bench(&sanitize_pages);
+    jsonld_bench(&jsonld_pages);
 }
