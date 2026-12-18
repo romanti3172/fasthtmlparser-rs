@@ -683,8 +683,8 @@ fn extract_tag_name(tag_source: &str) -> &str {
 
 pub(crate) struct Rule {
     pub(crate) targets: [bool; TAG_COUNT],
-    stops: [bool; TAG_COUNT],
-    target_keys: Vec<usize>,
+    pub(crate) stops: [bool; TAG_COUNT],
+    pub(crate) target_keys: Vec<usize>,
 }
 
 impl Rule {
@@ -718,7 +718,7 @@ pub(crate) struct Tables {
     implied_end_rules: [Option<usize>; TAG_COUNT],
     is_rule_target: [bool; TAG_COUNT],
     closes_p: [bool; TAG_COUNT],
-    void_tags: [bool; TAG_COUNT],
+    pub(crate) void_tags: [bool; TAG_COUNT],
     pub(crate) raw_text_ends: [Option<String>; TAG_COUNT],
 }
 
@@ -913,6 +913,14 @@ pub(crate) static TABLES: LazyLock<Tables> = LazyLock::new(|| {
         raw_text_ends,
     }
 });
+
+/// The rules by which a browser ends open elements before a tag of `key`: the one of `<p>` (a block ends an open
+/// `<p>`) and the tag's own (an `<li>` ends the open `<li>`, ...).
+pub(crate) fn implied_ends(key: usize) -> (Option<&'static Rule>, Option<&'static Rule>) {
+    let t = &*TABLES;
+    let p = t.closes_p[key].then(|| &t.rules[t.p_rule]);
+    (p, t.implied_end_rules[key].map(|r| &t.rules[r]))
+}
 
 /// "</script", ... for an element whose content is raw text, None otherwise.
 #[inline]

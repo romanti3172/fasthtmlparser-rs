@@ -353,7 +353,7 @@ const fn build_kinds() -> [Kind; TAG_COUNT] {
 
 // ----- chars, as .NET sees them -----
 
-fn in_table(table: &[(u16, u16)], c: char) -> bool {
+pub(crate) fn in_table(table: &[(u16, u16)], c: char) -> bool {
     let c = c as u32;
     if c > 0xFFFF {
         return false;
