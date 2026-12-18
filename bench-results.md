@@ -63,3 +63,21 @@ Windows 10, AMD Ryzen 7 3800X, rustc 1.100.0, `cargo run --release` in bench/ (2
 | books 51 KB | ammonia (default) | 2130.4 µs | 25 MB/s | 548 KB | 438 KB |
 | books x10 510 KB | fasthtmlparser (parse + sanitize) | 2053.5 µs | 261 MB/s | 1282 KB | 1221 KB |
 | books x10 510 KB | ammonia (default) | 20979.1 µs | 26 MB/s | 5251 KB | 4250 KB |
+
+`cargo run --release -- --jsonld` (2026-12-18, rustc 1.100.0): from the HTML string to the JSON of the
+`<script type="application/ld+json">` blocks. fasthtmlparser: `Document::parse_with_url` + `json_ld()` (repairs, opens
+"@graph", makes the items); the others select the blocks (`script[type='application/ld+json']`) and read each with
+`serde_json::from_str::<Value>` after trimming it and taking off CDATA. The product block is the one of the .NET
+benchmark (JsonLdBenchmarks.cs); the shop graph is a Yoast-style `@graph` (web page, image, breadcrumbs, site,
+organization, product with offers) and a second breadcrumb block.
+
+| JSON-LD | library | time | throughput | allocated | peak |
+|---|---|---:|---:|---:|---:|
+| books 51 KB + product block | fasthtmlparser (parse only) | 90.8 µs | 592 MB/s | 69 KB | 69 KB |
+| books 51 KB + product block | fasthtmlparser (parse + json_ld) | 98.6 µs | 545 MB/s | 70 KB | 70 KB |
+| books 51 KB + product block | scraper + serde_json | 2326.4 µs | 23 MB/s | 468 KB | 422 KB |
+| books 51 KB + product block | tl + serde_json | 201.9 µs | 266 MB/s | 344 KB | 344 KB |
+| books 55 KB + shop graph (2 blocks) | fasthtmlparser (parse only) | 91.0 µs | 624 MB/s | 72 KB | 72 KB |
+| books 55 KB + shop graph (2 blocks) | fasthtmlparser (parse + json_ld) | 141.9 µs | 401 MB/s | 85 KB | 84 KB |
+| books 55 KB + shop graph (2 blocks) | scraper + serde_json | 2262.8 µs | 25 MB/s | 497 KB | 448 KB |
+| books 55 KB + shop graph (2 blocks) | tl + serde_json | 244.6 µs | 232 MB/s | 362 KB | 362 KB |
