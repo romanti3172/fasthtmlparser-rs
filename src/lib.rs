@@ -41,6 +41,8 @@ mod document;
 mod entities;
 mod forms;
 mod links;
+mod markdown;
+mod markdown_chars;
 mod names;
 mod parse;
 mod shortcuts;
@@ -54,12 +56,15 @@ mod tests;
 mod tests_features;
 #[cfg(test)]
 mod tests_forms;
+#[cfg(test)]
+mod tests_markdown;
 
 pub use attributes::Attribute;
 pub use css::{CssQuery, CssSelectorError};
 pub use decode::decode_html;
 pub use document::{any, by, by_name, Attrs, Document, Node, Query};
 pub use forms::{form_urlencoded, Form};
+pub use markdown::{html_to_markdown, html_to_markdown_with, MarkdownOptions};
 pub use shortcuts::{first_level, first_level_by_name, first_level_by_name_class};
 pub use textlines::{html_to_text, html_to_text_line_breaks};
 pub use xpath::{XPathError, XPathQuery};

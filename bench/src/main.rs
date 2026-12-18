@@ -1,11 +1,14 @@
 //! Benchmarks of fasthtmlparser against scraper (html5ever + selectors), tl and skyscraper (XPath) on the same pages
-//! as the .NET and Go benchmarks. Each library must extract the same records first.
+//! as the .NET and Go benchmarks. Each library must extract the same records first. HTML → Markdown is compared with
+//! htmd and html2md: the time and the memory allocated per page.
 //!
 //!     cd bench && cargo run --release
 //!
-//! With `--check` it only checks the records.
+//! With `--check` it only checks the records; with `--markdown` it runs only the Markdown benchmark.
 
+use std::alloc::{GlobalAlloc, Layout, System};
 use std::hint::black_box;
+use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 use std::time::{Duration, Instant};
 
 use fasthtmlparser::{by, decode_html, CssQuery, Document, Tag, XPathQuery};
@@ -39,9 +42,19 @@ fn books_fast(page: &str) -> Vec<Book> {
     doc.find_all(by(Tag::ARTICLE).class("product_pod"))
         .into_iter()
         .map(|pod| Book {
-            title: pod.find(by(Tag::H3)).and_then(|h| h.find(by(Tag::A))).map(|a| a.attr("title").into_owned()).unwrap_or_default(),
-            price: pod.find(by(Tag::P).class("price_color")).map(|p| p.text().into_owned()).unwrap_or_default(),
-            rating: pod.find(by(Tag::P).class("star-rating")).map(|p| last_word(&p.attr("class"))).unwrap_or_default(),
+            title: pod
+                .find(by(Tag::H3))
+                .and_then(|h| h.find(by(Tag::A)))
+                .map(|a| a.attr("title").into_owned())
+                .unwrap_or_default(),
+            price: pod
+                .find(by(Tag::P).class("price_color"))
+                .map(|p| p.text().into_owned())
+                .unwrap_or_default(),
+            rating: pod
+                .find(by(Tag::P).class("star-rating"))
+                .map(|p| last_word(&p.attr("class")))
+                .unwrap_or_default(),
         })
         .collect()
 }
@@ -93,9 +106,21 @@ fn books_fast_css(q: &FastQueries, page: &str) -> Vec<Book> {
         .all(&doc)
         .into_iter()
         .map(|pod| Book {
-            title: q.title_css.first_in(pod).map(|a| a.attr("title").into_owned()).unwrap_or_default(),
-            price: q.price_css.first_in(pod).map(|p| p.text().into_owned()).unwrap_or_default(),
-            rating: q.rating_css.first_in(pod).map(|p| last_word(&p.attr("class"))).unwrap_or_default(),
+            title: q
+                .title_css
+                .first_in(pod)
+                .map(|a| a.attr("title").into_owned())
+                .unwrap_or_default(),
+            price: q
+                .price_css
+                .first_in(pod)
+                .map(|p| p.text().into_owned())
+                .unwrap_or_default(),
+            rating: q
+                .rating_css
+                .first_in(pod)
+                .map(|p| last_word(&p.attr("class")))
+                .unwrap_or_default(),
         })
         .collect()
 }
@@ -118,9 +143,20 @@ fn quotes_fast(page: &str) -> Vec<Quote> {
     doc.find_all(by(Tag::DIV).class("quote"))
         .into_iter()
         .map(|q| Quote {
-            text: q.find(by(Tag::SPAN).class("text")).map(|n| n.text().into_owned()).unwrap_or_default(),
-            author: q.find(by(Tag::SMALL).class("author")).map(|n| n.text().into_owned()).unwrap_or_default(),
-            tags: q.find_all(by(Tag::A).class("tag")).iter().map(|a| a.text()).collect::<Vec<_>>().join(","),
+            text: q
+                .find(by(Tag::SPAN).class("text"))
+                .map(|n| n.text().into_owned())
+                .unwrap_or_default(),
+            author: q
+                .find(by(Tag::SMALL).class("author"))
+                .map(|n| n.text().into_owned())
+                .unwrap_or_default(),
+            tags: q
+                .find_all(by(Tag::A).class("tag"))
+                .iter()
+                .map(|a| a.text())
+                .collect::<Vec<_>>()
+                .join(","),
         })
         .collect()
 }
@@ -131,9 +167,23 @@ fn quotes_fast_css(fq: &FastQueries, page: &str) -> Vec<Quote> {
         .all(&doc)
         .into_iter()
         .map(|q| Quote {
-            text: fq.text_css.first_in(q).map(|n| n.text().into_owned()).unwrap_or_default(),
-            author: fq.author_css.first_in(q).map(|n| n.text().into_owned()).unwrap_or_default(),
-            tags: fq.tag_css.all_in(q).iter().map(|a| a.text()).collect::<Vec<_>>().join(","),
+            text: fq
+                .text_css
+                .first_in(q)
+                .map(|n| n.text().into_owned())
+                .unwrap_or_default(),
+            author: fq
+                .author_css
+                .first_in(q)
+                .map(|n| n.text().into_owned())
+                .unwrap_or_default(),
+            tags: fq
+                .tag_css
+                .all_in(q)
+                .iter()
+                .map(|a| a.text())
+                .collect::<Vec<_>>()
+                .join(","),
         })
         .collect()
 }
@@ -175,9 +225,23 @@ fn books_scraper(q: &ScraperQueries, page: &str) -> Vec<Book> {
     let doc = scraper::Html::parse_document(page);
     doc.select(&q.pods)
         .map(|pod| Book {
-            title: pod.select(&q.title).next().and_then(|a| a.attr("title")).unwrap_or("").to_string(),
-            price: pod.select(&q.price).next().map(scraper_text).unwrap_or_default(),
-            rating: pod.select(&q.rating).next().and_then(|p| p.attr("class")).map(last_word).unwrap_or_default(),
+            title: pod
+                .select(&q.title)
+                .next()
+                .and_then(|a| a.attr("title"))
+                .unwrap_or("")
+                .to_string(),
+            price: pod
+                .select(&q.price)
+                .next()
+                .map(scraper_text)
+                .unwrap_or_default(),
+            rating: pod
+                .select(&q.rating)
+                .next()
+                .and_then(|p| p.attr("class"))
+                .map(last_word)
+                .unwrap_or_default(),
         })
         .collect()
 }
@@ -186,9 +250,21 @@ fn quotes_scraper(sq: &ScraperQueries, page: &str) -> Vec<Quote> {
     let doc = scraper::Html::parse_document(page);
     doc.select(&sq.quote)
         .map(|q| Quote {
-            text: q.select(&sq.text).next().map(scraper_text).unwrap_or_default(),
-            author: q.select(&sq.author).next().map(scraper_text).unwrap_or_default(),
-            tags: q.select(&sq.tag).map(scraper_text).collect::<Vec<_>>().join(","),
+            text: q
+                .select(&sq.text)
+                .next()
+                .map(scraper_text)
+                .unwrap_or_default(),
+            author: q
+                .select(&sq.author)
+                .next()
+                .map(scraper_text)
+                .unwrap_or_default(),
+            tags: q
+                .select(&sq.tag)
+                .map(scraper_text)
+                .collect::<Vec<_>>()
+                .join(","),
         })
         .collect()
 }
@@ -207,8 +283,13 @@ fn books_tl(page: &str) -> Vec<Book> {
     };
     let attr = |tag: Option<tl::HTMLTag>, name: &str| {
         // tl does not decode character references (&#39;): a scraper has to
-        tag.and_then(|t| t.attributes().get(name).flatten().map(|b| decode_html(&b.as_utf8_str()).into_owned()))
-            .unwrap_or_default()
+        tag.and_then(|t| {
+            t.attributes()
+                .get(name)
+                .flatten()
+                .map(|b| decode_html(&b.as_utf8_str()).into_owned())
+        })
+        .unwrap_or_default()
     };
     dom.query_selector("article.product_pod")
         .unwrap()
@@ -216,7 +297,9 @@ fn books_tl(page: &str) -> Vec<Book> {
         .map(|pod| Book {
             // tl has no descendant combinator: "h3 a" finds nothing
             title: attr(first(pod, "h3").and_then(|h3| first(&h3, "a")), "title"),
-            price: first(pod, "p.price_color").map(|p| p.inner_text(parser).trim().to_string()).unwrap_or_default(),
+            price: first(pod, "p.price_color")
+                .map(|p| p.inner_text(parser).trim().to_string())
+                .unwrap_or_default(),
             rating: last_word(&attr(first(pod, "p.star-rating"), "class")),
         })
         .collect()
@@ -245,9 +328,99 @@ fn books_skyscraper(xpaths: &[skyscraper::xpath::Xpath; 4], page: &str) -> Vec<B
                 }
             }
         };
-        result.push(Book { title: value(&xpaths[1]), price: value(&xpaths[2]), rating: last_word(&value(&xpaths[3])) });
+        result.push(Book {
+            title: value(&xpaths[1]),
+            price: value(&xpaths[2]),
+            rating: last_word(&value(&xpaths[3])),
+        });
     }
     result
+}
+
+// ----- memory: what a call allocates in all, and the most it holds at once -----
+
+struct Counting;
+
+static ALLOCATED: AtomicUsize = AtomicUsize::new(0);
+static LIVE: AtomicUsize = AtomicUsize::new(0);
+static PEAK: AtomicUsize = AtomicUsize::new(0);
+
+unsafe impl GlobalAlloc for Counting {
+    unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
+        ALLOCATED.fetch_add(layout.size(), Relaxed);
+        let live = LIVE.fetch_add(layout.size(), Relaxed) + layout.size();
+        PEAK.fetch_max(live, Relaxed);
+        unsafe { System.alloc(layout) }
+    }
+
+    unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
+        LIVE.fetch_sub(layout.size(), Relaxed);
+        unsafe { System.dealloc(ptr, layout) }
+    }
+
+    unsafe fn realloc(&self, ptr: *mut u8, layout: Layout, new_size: usize) -> *mut u8 {
+        if new_size > layout.size() {
+            ALLOCATED.fetch_add(new_size - layout.size(), Relaxed);
+            let live = LIVE.fetch_add(new_size - layout.size(), Relaxed) + new_size - layout.size();
+            PEAK.fetch_max(live, Relaxed);
+        } else {
+            LIVE.fetch_sub(layout.size() - new_size, Relaxed);
+        }
+        unsafe { System.realloc(ptr, layout, new_size) }
+    }
+}
+
+#[global_allocator]
+static GLOBAL: Counting = Counting;
+
+/// The bytes one call allocates in all (reallocations count what they add), and the most it holds at once.
+fn memory(f: &mut dyn FnMut()) -> (usize, usize) {
+    let live = LIVE.load(Relaxed);
+    PEAK.store(live, Relaxed);
+    let before = ALLOCATED.load(Relaxed);
+    f();
+    (ALLOCATED.load(Relaxed) - before, PEAK.load(Relaxed) - live)
+}
+
+fn markdown_fast(page: &str) -> String {
+    Document::parse(page).markdown()
+}
+
+fn markdown_htmd(page: &str) -> String {
+    htmd::convert(page).unwrap()
+}
+
+fn markdown_html2md(page: &str) -> String {
+    html2md::parse_html(page)
+}
+
+fn markdown_row(task: &str, lib: &str, bytes: usize, f: &mut dyn FnMut()) {
+    let t = measure(f);
+    let (allocated, peak) = memory(f);
+    println!(
+        "| {task} | {lib} | {:.1} µs | {:.0} MB/s | {} KB | {} KB |",
+        t.as_secs_f64() * 1e6,
+        bytes as f64 / t.as_secs_f64() / 1e6,
+        allocated / 1024,
+        peak / 1024
+    );
+}
+
+fn markdown_bench(pages: &[(&str, &String)]) {
+    println!("| HTML → Markdown | library | time | throughput | allocated | peak |\n|---|---|---:|---:|---:|---:|");
+    for &(name, page) in pages {
+        let n = page.len();
+        markdown_row(name, "fasthtmlparser (parse + markdown)", n, &mut || {
+            black_box(markdown_fast(black_box(page)));
+        });
+        markdown_row(name, "htmd", n, &mut || {
+            black_box(markdown_htmd(black_box(page)));
+        });
+        markdown_row(name, "html2md", n, &mut || {
+            black_box(markdown_html2md(black_box(page)));
+        });
+    }
+    println!();
 }
 
 // ----- timing -----
@@ -280,8 +453,15 @@ fn measure(f: &mut dyn FnMut()) -> Duration {
 
 fn row(task: &str, lib: &str, bytes: usize, f: &mut dyn FnMut()) {
     let t = measure(f);
-    let mbs = if bytes > 0 { format!("{:.0} MB/s", bytes as f64 / t.as_secs_f64() / 1e6) } else { String::new() };
-    println!("| {task} | {lib} | {:.1} µs | {mbs} |", t.as_secs_f64() * 1e6);
+    let mbs = if bytes > 0 {
+        format!("{:.0} MB/s", bytes as f64 / t.as_secs_f64() / 1e6)
+    } else {
+        String::new()
+    };
+    println!(
+        "| {task} | {lib} | {:.1} µs | {mbs} |",
+        t.as_secs_f64() * 1e6
+    );
 }
 
 fn main() {
@@ -293,7 +473,8 @@ fn main() {
 
     let fq = FastQueries::new();
     let sq = ScraperQueries::new();
-    let xq = [PODS_XPATH, TITLE_XPATH, PRICE_XPATH, RATING_XPATH].map(|x| skyscraper::xpath::parse(x).unwrap());
+    let xq = [PODS_XPATH, TITLE_XPATH, PRICE_XPATH, RATING_XPATH]
+        .map(|x| skyscraper::xpath::parse(x).unwrap());
 
     // every library must extract the same records
     let expected = books_fast(&books);
@@ -308,8 +489,28 @@ fn main() {
     assert_eq!(quotes_fast_css(&fq, &quotes), expected_quotes);
     assert_eq!(quotes_scraper(&sq, &quotes), expected_quotes);
     println!("{:?}\n{}\n", expected[0], expected_quotes[0].author);
+
+    // every converter gives the titles of the books
+    for markdown in [
+        markdown_fast(&books),
+        markdown_htmd(&books),
+        markdown_html2md(&books),
+    ] {
+        assert!(markdown.contains("A Light in the ..."), "{markdown}");
+    }
     if std::env::args().any(|a| a == "--check") {
         return; // CI: the records only
+    }
+
+    let markdown_pages = [
+        ("quotes 11 KB", &quotes),
+        ("laptops 38 KB", &laptops),
+        ("books 51 KB", &books),
+        ("books x10 510 KB", &books_x10),
+    ];
+    if std::env::args().any(|a| a == "--markdown") {
+        markdown_bench(&markdown_pages);
+        return;
     }
 
     println!("| task | library | time | throughput |\n|---|---|---:|---:|");
@@ -362,4 +563,7 @@ fn main() {
     row("scrape 10 quotes", "scraper CSS", 0, &mut || {
         black_box(quotes_scraper(&sq, black_box(&quotes)));
     });
+    println!();
+
+    markdown_bench(&markdown_pages);
 }

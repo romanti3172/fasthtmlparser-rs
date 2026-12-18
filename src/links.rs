@@ -201,26 +201,31 @@ fn escape(s: &[u8], mode: Mode) -> Vec<u8> {
     out
 }
 
+/// Whether the path as written is kept. Unlike net/url, a space, a control char and a non-ASCII byte do not make
+/// it be escaped anew: System.Uri keeps "/a b/c(d)" as written, net/url would write "/a%20b/c%28d%29".
 fn valid_encoded(s: &[u8], mode: Mode) -> bool {
     s.iter().all(|&c| {
-        matches!(
-            c,
-            b'!' | b'$'
-                | b'&'
-                | b'\''
-                | b'('
-                | b')'
-                | b'*'
-                | b'+'
-                | b','
-                | b';'
-                | b'='
-                | b':'
-                | b'@'
-                | b'['
-                | b']'
-                | b'%'
-        ) || !should_escape(c, mode)
+        c <= b' '
+            || c >= 0x7f
+            || matches!(
+                c,
+                b'!' | b'$'
+                    | b'&'
+                    | b'\''
+                    | b'('
+                    | b')'
+                    | b'*'
+                    | b'+'
+                    | b','
+                    | b';'
+                    | b'='
+                    | b':'
+                    | b'@'
+                    | b'['
+                    | b']'
+                    | b'%'
+            )
+            || !should_escape(c, mode)
     })
 }
 
@@ -352,9 +357,7 @@ fn parse_url(raw: &[u8]) -> Result<Url> {
 }
 
 fn parse_no_fragment(raw: &[u8]) -> Result<Url> {
-    if raw.iter().any(|&c| c < 0x20 || c == 0x7f) {
-        return Err(UrlError); // invalid control character in URL
-    }
+    // net/url rejects control characters; System.Uri resolves "jav\tascript:x" as a path and keeps them
     let mut u = Url::default();
     if raw == b"*" {
         u.path = b"*".to_vec();
@@ -371,21 +374,13 @@ fn parse_no_fragment(raw: &[u8]) -> Result<Url> {
         rest = &rest[..q];
     }
 
-    if !rest.starts_with(b"/") {
-        if !u.scheme.is_empty() {
-            // rootless paths are opaque (RFC 3986)
-            u.opaque = rest.to_vec();
-            return Ok(u);
-        }
-        // a relative-path reference: the first segment cannot contain ':'
-        let segment = match memchr::memchr(b'/', rest) {
-            None => rest,
-            Some(slash) => &rest[..slash],
-        };
-        if memchr::memchr(b':', segment).is_some() {
-            return Err(UrlError);
-        }
+    if !rest.starts_with(b"/") && !u.scheme.is_empty() {
+        // rootless paths are opaque (RFC 3986)
+        u.opaque = rest.to_vec();
+        return Ok(u);
     }
+    // net/url rejects a relative path whose first segment has a ':' ("java script:x", "a b:c"); System.Uri reads
+    // it as a path, as what is before the ':' is no scheme
 
     if (!u.scheme.is_empty() || !rest.starts_with(b"///")) && rest.starts_with(b"//") {
         let mut authority = &rest[2..];
