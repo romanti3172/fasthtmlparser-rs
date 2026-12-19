@@ -76,7 +76,7 @@ fn differences(want: &Value, got: &Value) -> Vec<String> {
         (Value::Object(w), Value::Object(g)) => {
             for (field, wv) in w {
                 let gv = g.get(field).unwrap_or(&Value::Null);
-                if wv == gv || field == "length" {
+                if wv == gv {
                     continue;
                 }
                 match (wv.as_str(), gv.as_str()) {
@@ -114,25 +114,6 @@ fn differences(want: &Value, got: &Value) -> Vec<String> {
     out
 }
 
-/// Whether the article is the expected one. .NET's `Length` is the length of `TextContent` with its line breaks as
-/// `Environment.NewLine`, which the dump writes as "\n": the data made on Windows counts "\r\n". The port's
-/// `length()` is that of its "\n" lines; both are taken.
-fn same_article(want: &Value, got: &Value) -> bool {
-    if want == got {
-        return true;
-    }
-    let (Value::Object(w), Value::Object(g)) = (want, got) else {
-        return false;
-    };
-    let lines = g["textContent"]
-        .as_str()
-        .map_or(0, |t| t.matches('\n').count()) as u64;
-    w.iter().all(|(field, wv)| {
-        let gv = &g[field.as_str()];
-        wv == gv || field == "length" && wv.as_u64() == gv.as_u64().map(|n| n + lines)
-    })
-}
-
 #[test]
 fn article_and_probably_readable_as_dotnet() {
     let (mut pages, mut articles) = (0, 0);
@@ -158,7 +139,7 @@ fn article_and_probably_readable_as_dotnet() {
                 articles += 1;
             }
             let got = dump(article.as_ref());
-            if !same_article(&want["article"], &got) {
+            if want["article"] != got {
                 problems.extend(differences(&want["article"], &got));
             }
             if !problems.is_empty() {
@@ -208,7 +189,7 @@ fn mozilla_test_pages_as_dotnet() {
             ));
         }
         let got = dump(doc.article().as_ref());
-        if !same_article(&want["article"], &got) {
+        if want["article"] != got {
             problems.extend(differences(&want["article"], &got));
         }
         if !problems.is_empty() {
