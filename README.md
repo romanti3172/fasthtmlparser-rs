@@ -18,7 +18,7 @@ available in [other languages](#other-languages).
 
 ```toml
 [dependencies]
-fasthtmlparser = "0.1"
+fasthtmlparser = "1.10"
 ```
 
 Rust 1.80 or later; one dependency (`memchr`).
