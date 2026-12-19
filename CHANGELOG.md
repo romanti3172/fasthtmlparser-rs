@@ -51,7 +51,8 @@ Bringing the port up to z3l.FastHtmlParser 1.9 (to be released as 1.10.0 with th
   Readability removes is marked in the tag list, the text is counted in one pass, linear time on hostile markup.
   Metadata from JSON-LD (the crate's reader, `{"@id"}` references not followed), Open Graph, Twitter, Dublin Core
   and the page. Identical to .NET on the 613 feature pages and on the 130 test pages of Mozilla Readability, which
-  CI fetches at a pinned commit (`FHP_READABILITY_PAGES`).
+  CI fetches at a pinned commit (`FHP_READABILITY_PAGES`); `length` is compared as it is, now that the .NET data
+  counts it the same on every OS (the text with "\n" line breaks).
 - Conformance with the .NET version for these features (`src/tests_features.rs`) on 613 pages. The conformance tool
   in `tools/conformance` is the new canonical copy from z3l.FastHtmlParser, and `testdata/features` holds the .NET
   data of all features (Markdown, Sanitize, JSON-LD and Article too, for the next stages). Markdown and Sanitize:

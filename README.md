@@ -394,8 +394,7 @@ with a lone CR.
   `is_probably_readable()` and every field of `article()` (title, byline, excerpt, site name, time, image, language,
   content, text, length) on the same 613 pages and on the 130 test pages of Mozilla Readability must be identical
   (the Mozilla pages are not in this repository: set `FHP_READABILITY_PAGES` to `test/test-pages` of a clone of
-  github.com/mozilla/readability; CI fetches them). The .NET `length` was written on Windows, where its text has
-  `\r\n` line breaks; the port's has `\n`, and the test takes that into account.
+  github.com/mozilla/readability; CI fetches them).
 
 All pass, with one documented exception: on the page nested 600 levels deep, where the .NET result depends on the
 order of an unstable sort.
