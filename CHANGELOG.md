@@ -2,9 +2,10 @@
 
 Releases before this file are described in the GitHub releases and tags of the repository.
 
-## Unreleased
+## 1.10.0 (2026-12-19)
 
-Bringing the port up to z3l.FastHtmlParser 1.9 (to be released as 1.10.0 with the .NET version and the other ports).
+The port catches up with z3l.FastHtmlParser and takes its version number: from 1.10.0 the .NET library and every
+port are released together, with the same features and the same results on the same conformance data.
 
 ### Added
 
