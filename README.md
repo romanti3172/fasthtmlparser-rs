@@ -301,6 +301,61 @@ assert!(data.errors().is_empty());
 page). The others find the blocks with their parser and read them with serde_json; `json_ld()` also repairs, opens
 `"@graph"` and makes the items. Parsing the page alone takes 91 μs of the 99 μs.
 
+## Article extraction (Readability)
+
+`article()` finds the main content of a page by the method of Mozilla's Readability (the reader view of Firefox):
+the article without the menus, sidebars, comments, ads and footers around it. Its results are those of `Article()`
+of the .NET version.
+
+```rust
+use fasthtmlparser::Document;
+
+let text = "The quick brown fox jumps over the lazy dog, again and again, while the reporters watch.";
+let html = format!(
+    r#"<html lang="en"><head><title>Foxes and dogs: a story of a long morning | News</title>
+       <meta property="article:published_time" content="2026-11-20"></head><body>
+       <nav><a href="/">Home</a> <a href="/news">News</a></nav>
+       <article><p>{text}</p><p>{text} <a href="/more">More</a>.</p><p>{text}</p></article>
+       <footer>Copyright 2026</footer></body></html>"#
+);
+let doc = Document::parse_with_url(html, "https://example.com/news/1");
+
+if doc.is_probably_readable_with(50, 5.0) {
+    // the quick test passes over lists and search pages
+    let article = doc.article().unwrap();
+    assert_eq!(article.title.as_deref(), Some("Foxes and dogs: a story of a long morning"));
+    assert_eq!(article.published_time.as_deref(), Some("2026-11-20"));
+    assert!(article.content.contains(r#"<a href="https://example.com/more">More</a>"#)); // clean HTML
+    assert!(!article.text_content().contains("Copyright"));
+    let markdown = article.markdown(); // for a language model
+    assert!(markdown.contains("[More](https://example.com/more)"));
+}
+```
+
+- `title`, `byline`, `excerpt`, `site_name`, `published_time`, `image` come from JSON-LD, Open Graph, Twitter and
+  Dublin Core metadata, or from the page itself (`<title>` without the site name, a byline, the first paragraph);
+  `language` from `<html lang>`. JSON-LD is read by the reader of `json_ld()`; `{"@id"}` references are not
+  followed (on real pages the publisher they lead to is the company, not the site).
+- `content` is the article as clean HTML, written by the sanitizer: paragraphs, headings, lists, tables of data,
+  links, images (lazy ones from `data-src`) and code, absolute with the page URL; `markdown()` and `text_content()`
+  are made from it. `length()` counts UTF-16 code units, as Readability (JavaScript) and .NET do.
+- The page is not changed: what Readability removes is marked in the tag list and the text is counted in one pass;
+  linear time on hostile markup (11 kinds tested). `is_probably_readable()` is Readability's `isProbablyReaderable`.
+- `html_to_article(html, page_url)` and `is_probably_readable(html)` take a string of HTML.
+
+| Article of a page: HTML → metadata, clean HTML, text | fasthtmlparser | dom_smoothie | readability |
+|---|---:|---:|---:|
+| ars-1, 54 KB | **518 μs**, 217 KB | 2,177 μs (4x), 566 KB | 2,965 μs (6x), 529 KB |
+| medium-1, 116 KB | **1,277 μs**, 415 KB | 4,821 μs (4x), 863 KB | 6,035 μs (5x), 887 KB |
+| wikipedia, 238 KB | **5,420 μs**, 1,792 KB | 14,052 μs (2.6x), 3,114 KB | 33,514 μs (6x), 3,683 KB |
+| nytimes-1, 301 KB | **2,197 μs**, 949 KB | 10,465 μs (4.8x), 2,594 KB | 15,066 μs (6.9x), 2,618 KB |
+| all 130 test pages, 25 MB | **162 ms**, 72 MB | 669 ms (4.1x), 170 MB | 1,169 ms (7.2x), 169 MB |
+
+`cd bench && cargo run --release -- --readability` with `FHP_READABILITY_PAGES` set (Rust 1.100, Ryzen 7 3800X,
+Windows; time and memory allocated per call, parsing included). [dom_smoothie](https://crates.io/crates/dom_smoothie)
+0.20 is a port of Readability.js on dom_query (html5ever); [readability](https://crates.io/crates/readability) 0.3
+is a port of arc90's readability on html5ever. `is_probably_readable()` goes over all 130 pages in 38 ms.
+
 ## Same results as the .NET version
 
 The conformance tests (`src/tests.rs`) compare the Rust port with z3l.FastHtmlParser 1.4.1 (.NET) on the 121 pages of
@@ -335,6 +390,12 @@ with a lone CR.
   `get_urls`, `get_items` of every property), the positions of the blocks that could not be read, `find_all` of every
   type and `find_by_id` of every id on the page must be identical. The JSON reader and the decimals are also checked
   against System.Text.Json and .NET's `decimal` case by case.
+- `article_and_probably_readable_as_dotnet` and `mozilla_test_pages_as_dotnet` (`src/tests_readability.rs`):
+  `is_probably_readable()` and every field of `article()` (title, byline, excerpt, site name, time, image, language,
+  content, text, length) on the same 613 pages and on the 130 test pages of Mozilla Readability must be identical
+  (the Mozilla pages are not in this repository: set `FHP_READABILITY_PAGES` to `test/test-pages` of a clone of
+  github.com/mozilla/readability; CI fetches them). The .NET `length` was written on Windows, where its text has
+  `\r\n` line breaks; the port's has `\n`, and the test takes that into account.
 
 All pass, with one documented exception: on the page nested 600 levels deep, where the .NET result depends on the
 order of an unstable sort.
@@ -405,14 +466,15 @@ Sanitize with the default options: parse the page and sanitize it, against [ammo
 - `src/markdown.rs`: HTML to Markdown (port of `Core/Markdown/MarkdownConverter*.cs`); `src/markdown_chars.rs`: the
   Unicode categories it asks about as .NET sees them, generated by `python tools/gen_markdown_chars.py`
 - `src/sanitize.rs`: the HTML sanitizer (port of `Core/Sanitizer/*.cs` and `SanitizeOptions.cs`)
+- `src/readability.rs`: the article extractor (port of `Core/Readability/ArticleExtractor*.cs`);
+  `src/readability_chars.rs`: `\w` of .NET's regular expressions and the chars its `ToLowerInvariant` keeps
 - `src/css.rs`: CSS selectors; `src/xpath.rs`: XPath 1.0
 - `src/shortcuts.rs`: the one-call shortcuts
 - `src/names.rs`, `src/attr_names.rs`, `src/entities.rs`: generated by `python tools/gen.py ../fasthtmlparser` from
   the tables of the Go port (themselves generated from the C# sources)
 - `bench/`: benchmarks in their own workspace, so the library has one dependency
 - `tools/conformance/`: builds the conformance data from the .NET version (a copy of the canonical tool in
-  z3l.FastHtmlParser; `testdata/features` also holds the .NET data of the features still to come: JSON-LD and
-  Article)
+  z3l.FastHtmlParser; `testdata/features` holds the .NET data of every feature)
 
 ## Other languages
 
