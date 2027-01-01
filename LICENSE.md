@@ -4,7 +4,7 @@ Required Notice: Copyright © 2026 Roman Timofeev (z3l) (https://fasthtmlparser.
 
 The Software is licensed under the **PolyForm Small Business License 1.0.0**
 (SPDX: `PolyForm-Small-Business-1.0.0`), reproduced in full below, with the additional
-permissions listed right after this paragraph. The licensor is Roman Timofeev, trading as z3l.
+permissions listed below. The licensor is Roman Timofeev, trading as z3l.
 
 In short: free for companies with fewer than 100 people and under about USD 1 million revenue,
 including commercial use; individuals are free too. Larger companies buy a one-time commercial
@@ -22,13 +22,17 @@ widen what you may do; they never restrict the PolyForm terms.
 2. **Growing past the limits.** A company that stops qualifying under "Small Business" while
    already using the Software keeps its license for 30 more days, to buy a commercial license or
    stop using the Software.
+3. **Users of your products.** Anyone may use a product that includes the Software and was made under
+   this license, without a license of their own, as long as the product adds substantial
+   functionality of its own and they do not use the Software apart from it.
 
 ## What this license covers
 
 The z3l.FastHtmlParser library and every port of it to another language published by the licensor:
 
 - C#: the NuGet packages z3l.FastHtmlParser, z3l.FastHtmlParser.HtmlToMarkdown,
-  z3l.FastHtmlParser.Readability and z3l.FastHtmlParser.HtmlSanitizer
+  z3l.FastHtmlParser.Readability, z3l.FastHtmlParser.HtmlSanitizer and
+  z3l.FastHtmlParser.StructuredData
   (github.com/romanti3172/z3l.FastHtmlParser);
 - Go: the module github.com/romanti3172/fasthtmlparser;
 - Rust: the crate fasthtmlparser (github.com/romanti3172/fasthtmlparser-rs);
